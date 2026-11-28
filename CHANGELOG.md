@@ -4,6 +4,8 @@
 
 ### Fixes
 
+- Keep recoverable audio when microphone capture is interrupted and show why recording stopped and where the partial WAV was saved.
+- In CUDA Auto, detect stalled GPU transcription sooner and retry the same recording once on CPU INT8 after a memory error, worker exit, or timeout.
 - Fixed build tooling rejecting macOS temporary paths through the system `/var` symlink while retaining checks against links inside artifacts.
 
 ## [2.0.1] - 2026-11-02

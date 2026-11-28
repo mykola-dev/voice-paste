@@ -82,10 +82,12 @@ impl<C: AudioCapture, T> Dictation<C, T> {
     pub fn state(&self) -> State {
         self.state
     }
-    pub fn recording_failed(&self) -> bool {
-        self.active
-            .as_ref()
-            .is_some_and(|active| self.capture.failed(&active.recording))
+    pub fn finish_failed_recording(&mut self) -> Option<Result<C::Audio, String>> {
+        let active = self
+            .active
+            .take_if(|active| self.capture.failed(&active.recording))?;
+        self.state = State::Idle;
+        Some(self.capture.finish(active.recording))
     }
 
     pub fn toggle(

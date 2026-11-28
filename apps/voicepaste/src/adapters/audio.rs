@@ -5,10 +5,10 @@ use std::{
     collections::VecDeque,
     fs::{self, File},
     io::BufWriter,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
     thread::{self, JoinHandle},
     time::Instant,
@@ -19,6 +19,11 @@ use voicepaste_core::waveform::Measurement;
 
 const BLOCK: usize = 1024;
 const QUEUE_BLOCKS: usize = 128;
+const CAPTURING: u8 = 0;
+const STREAM_FAILED: u8 = 1;
+const QUEUE_FULL: u8 = 2;
+const INVALID_SAMPLES: u8 = 3;
+const WRITER_FAILED: u8 = 4;
 
 struct Block {
     samples: [f32; BLOCK],
@@ -47,23 +52,52 @@ impl Drop for AudioFile {
 
 pub struct Recording {
     stream: Option<cpal::Stream>,
-    writer: Option<JoinHandle<Result<AudioFile, String>>>,
-    pub failed: Arc<AtomicBool>,
+    writer: Option<JoinHandle<Result<WrittenAudio, String>>>,
+    failure: Arc<AtomicU8>,
+}
+
+struct WrittenAudio {
+    audio: AudioFile,
+    samples: u32,
+    error: Option<String>,
 }
 
 impl Recording {
-    fn finish(mut self) -> Result<AudioFile, String> {
+    fn stop(mut self) -> Result<(WrittenAudio, u8), String> {
         drop(self.stream.take()); // stop callbacks and close the producer first
-        let result = self
+        let written = self
             .writer
             .take()
             .ok_or("Missing audio writer")?
             .join()
             .map_err(|_| "Audio writer panicked")??;
-        if self.failed.load(Ordering::Acquire) {
-            return Err("Microphone failed or audio queue overflowed; recording discarded".into());
+        Ok((written, self.failure.load(Ordering::Acquire)))
+    }
+
+    fn finish(self) -> Result<AudioFile, String> {
+        let (
+            WrittenAudio {
+                audio,
+                samples,
+                error,
+            },
+            failure,
+        ) = self.stop()?;
+        let cause = match (error, failure) {
+            (Some(error), _) => format!("Could not write the complete recording: {error}"),
+            (None, CAPTURING) => return Ok(audio),
+            (None, STREAM_FAILED) => "The microphone stream stopped with an error.".into(),
+            (None, QUEUE_FULL) => "The audio writer could not keep up with the microphone.".into(),
+            (None, INVALID_SAMPLES) => "The microphone returned invalid audio samples.".into(),
+            _ => "The audio writer stopped unexpectedly.".into(),
+        };
+        if samples == 0 {
+            return Err(format!("{cause}\n\nNo audio was captured."));
         }
-        Ok(result)
+        Err(format!(
+            "{cause}\n\nPartial recording saved to:\n{}",
+            audio.retain().display()
+        ))
     }
 }
 impl Drop for Recording {
@@ -106,24 +140,23 @@ impl AudioCapture for Microphone {
                 .map_err(|e| e.to_string())?;
         let owned = AudioFile { path };
         let (sender, receiver) = bounded(QUEUE_BLOCKS);
-        let failed = Arc::new(AtomicBool::new(false));
-        let writer_failed = failed.clone();
+        let failure = Arc::new(AtomicU8::new(CAPTURING));
+        let writer_failure = failure.clone();
         let rate = config.sample_rate.0;
         let writer = thread::Builder::new()
             .name("audio-writer".into())
             .spawn(move || {
-                let result = write_audio(file, &owned.path, receiver, rate);
-                if let Err(error) = result {
-                    writer_failed.store(true, Ordering::Release);
-                    return Err(error);
+                let result = write_audio(file, owned, receiver, rate);
+                if !matches!(&result, Ok(written) if written.error.is_none()) {
+                    mark_failure(&writer_failure, WRITER_FAILED);
                 }
-                Ok(owned)
+                result.map_err(|error| format!("Could not save the recording: {error}"))
             })
             .map_err(|e| e.to_string())?;
         let mut recording = Recording {
             stream: None,
             writer: Some(writer),
-            failed: failed.clone(),
+            failure: failure.clone(),
         };
         let meter = Meter {
             sender: self.meter.clone(),
@@ -132,16 +165,16 @@ impl AudioCapture for Microphone {
         };
         let stream = match format {
             cpal::SampleFormat::F32 => {
-                input_stream::<f32>(&device, &config, sender, failed.clone(), channels, meter)
+                input_stream::<f32>(&device, &config, sender, failure, channels, meter)
             }
             cpal::SampleFormat::I16 => {
-                input_stream::<i16>(&device, &config, sender, failed.clone(), channels, meter)
+                input_stream::<i16>(&device, &config, sender, failure, channels, meter)
             }
             cpal::SampleFormat::U16 => {
-                input_stream::<u16>(&device, &config, sender, failed.clone(), channels, meter)
+                input_stream::<u16>(&device, &config, sender, failure, channels, meter)
             }
             cpal::SampleFormat::I32 => {
-                input_stream::<i32>(&device, &config, sender, failed.clone(), channels, meter)
+                input_stream::<i32>(&device, &config, sender, failure, channels, meter)
             }
             _ => {
                 drop(sender);
@@ -161,10 +194,10 @@ impl AudioCapture for Microphone {
         recording.finish()
     }
     fn discard(&mut self, recording: Recording) -> Result<(), String> {
-        recording.finish()?.remove()
+        recording.stop()?.0.audio.remove()
     }
     fn failed(&self, recording: &Recording) -> bool {
-        recording.failed.load(Ordering::Acquire)
+        recording.failure.load(Ordering::Acquire) != CAPTURING
     }
 }
 
@@ -174,11 +207,15 @@ struct Meter {
     session: SessionId,
 }
 
+fn mark_failure(failure: &AtomicU8, cause: u8) {
+    let _ = failure.compare_exchange(CAPTURING, cause, Ordering::Release, Ordering::Relaxed);
+}
+
 fn input_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     sender: Sender<Block>,
-    failed: Arc<AtomicBool>,
+    failure: Arc<AtomicU8>,
     channels: usize,
     meter: Meter,
 ) -> Result<cpal::Stream, String>
@@ -186,17 +223,17 @@ where
     T: cpal::SizedSample,
     f32: cpal::FromSample<T>,
 {
-    let error = failed.clone();
+    let stream_failure = failure.clone();
     device
         .build_input_stream(
             config,
             move |data: &[T], _| {
                 let timestamp = meter.clock.elapsed();
-                if failed.load(Ordering::Acquire) {
+                if failure.load(Ordering::Acquire) != CAPTURING {
                     return;
                 }
                 if !data.len().is_multiple_of(channels) {
-                    failed.store(true, Ordering::Release);
+                    mark_failure(&failure, INVALID_SAMPLES);
                     return;
                 }
                 // Fixed stack blocks and a preallocated bounded channel: no file IO,
@@ -216,13 +253,20 @@ where
                             .sum::<f32>()
                             / channels as f32;
                         if !output.is_finite() {
-                            failed.store(true, Ordering::Release);
+                            mark_failure(&failure, INVALID_SAMPLES);
                             return;
                         }
                         squares += f64::from(*output).powi(2);
                     }
-                    if sender.try_send(block).is_err() {
-                        failed.store(true, Ordering::Release);
+                    if let Err(error) = sender.try_send(block) {
+                        mark_failure(
+                            &failure,
+                            if error.is_full() {
+                                QUEUE_FULL
+                            } else {
+                                WRITER_FAILED
+                            },
+                        );
                         return;
                     }
                 }
@@ -238,7 +282,7 @@ where
                 }
             },
             move |_| {
-                error.store(true, Ordering::Release);
+                mark_failure(&stream_failure, STREAM_FAILED);
             },
             None,
         )
@@ -352,10 +396,10 @@ fn pcm16(value: f32) -> i16 {
 
 fn write_audio(
     file: File,
-    _path: &Path,
+    audio: AudioFile,
     receiver: Receiver<Block>,
     rate: u32,
-) -> Result<(), String> {
+) -> Result<WrittenAudio, String> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: 16000,
@@ -365,13 +409,21 @@ fn write_audio(
     let mut writer =
         hound::WavWriter::new(BufWriter::new(file), spec).map_err(|e| e.to_string())?;
     let mut converter = Converter::new(rate)?;
-    for block in receiver {
-        converter.push(&block.samples[..block.len], |sample| {
-            writer.write_sample(sample).map_err(|e| e.to_string())
-        })?;
-    }
-    converter.finish(|sample| writer.write_sample(sample).map_err(|e| e.to_string()))?;
-    writer.finalize().map_err(|e| e.to_string())
+    let result = (|| {
+        for block in receiver {
+            converter.push(&block.samples[..block.len], |sample| {
+                writer.write_sample(sample).map_err(|e| e.to_string())
+            })?;
+        }
+        converter.finish(|sample| writer.write_sample(sample).map_err(|e| e.to_string()))
+    })();
+    let samples = writer.duration();
+    writer.finalize().map_err(|e| e.to_string())?;
+    Ok(WrittenAudio {
+        audio,
+        samples,
+        error: result.err(),
+    })
 }
 
 #[cfg(test)]
@@ -379,7 +431,7 @@ mod tests {
     use super::*;
     use std::fs::OpenOptions;
     #[test]
-    fn writer_produces_mono_16khz_and_owned_audio_is_removed_on_drop() {
+    fn interrupted_capture_keeps_finalized_audio_but_cancel_discards_it() {
         let root =
             std::env::temp_dir().join(format!("voicepaste-audio-writer-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
@@ -390,36 +442,52 @@ mod tests {
             }
         }
         let _directory = Directory(root.clone());
-        let path = root.join("fixture.wav");
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        let audio = AudioFile { path: path.clone() };
-        let (sender, receiver) = bounded(2);
-        sender
-            .send(Block {
-                samples: [0.25; BLOCK],
-                len: BLOCK,
-            })
-            .unwrap();
-        sender
-            .send(Block {
-                samples: [-0.25; BLOCK],
-                len: 137,
-            })
-            .unwrap();
-        drop(sender);
-        write_audio(file, &path, receiver, 48000).unwrap();
-        let mut wav = hound::WavReader::open(&path).unwrap();
-        assert_eq!(wav.spec().channels, 1);
-        assert_eq!(wav.spec().sample_rate, 16000);
-        assert_eq!(wav.spec().bits_per_sample, 16);
-        assert_eq!(wav.samples::<i16>().count(), (BLOCK + 137) * 16000 / 48000);
-        drop(wav);
-        drop(audio);
-        assert!(!path.exists());
+        for cancel in [false, true] {
+            let path = root.join(format!("fixture-{cancel}.wav"));
+            let file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            let audio = AudioFile { path: path.clone() };
+            let (sender, receiver) = bounded(2);
+            sender
+                .send(Block {
+                    samples: [0.25; BLOCK],
+                    len: BLOCK,
+                })
+                .unwrap();
+            sender
+                .send(Block {
+                    samples: [-0.25; BLOCK],
+                    len: 137,
+                })
+                .unwrap();
+            drop(sender);
+            let recording = Recording {
+                stream: None,
+                writer: Some(thread::spawn(move || {
+                    write_audio(file, audio, receiver, 48000)
+                })),
+                failure: Arc::new(AtomicU8::new(QUEUE_FULL)),
+            };
+            if cancel {
+                let (meter, _) = bounded(1);
+                Microphone::new(root.clone(), meter, Instant::now())
+                    .discard(recording)
+                    .unwrap();
+                assert!(!path.exists());
+                continue;
+            }
+            let error = recording.finish().err().unwrap();
+            assert!(error.contains("could not keep up"));
+            assert!(error.contains(&path.display().to_string()));
+            let mut wav = hound::WavReader::open(&path).unwrap();
+            assert_eq!(wav.spec().channels, 1);
+            assert_eq!(wav.spec().sample_rate, 16000);
+            assert_eq!(wav.spec().bits_per_sample, 16);
+            assert_eq!(wav.samples::<i16>().count(), (BLOCK + 137) * 16000 / 48000);
+        }
     }
     #[test]
     fn pcm_clamps_without_wraparound() {

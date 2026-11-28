@@ -57,6 +57,7 @@ pub(crate) enum SessionEvent {
     },
     State(State),
     Error(String),
+    CaptureFailed(String),
     Recovery {
         session: voicepaste_core::SessionId,
         message: String,
@@ -390,6 +391,7 @@ impl SettingsSession {
             }
             Event::State(state) => return Some(SessionEvent::State(state)),
             Event::Error(error) => return Some(SessionEvent::Error(error)),
+            Event::CaptureFailed(error) => return Some(SessionEvent::CaptureFailed(error)),
             Event::Recovery { session, message } => {
                 return Some(SessionEvent::Recovery { session, message });
             }

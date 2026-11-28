@@ -3,6 +3,7 @@ use std::{io::BufRead, sync::mpsc::SyncSender};
 use voicepaste_protocol::Response;
 
 pub(super) const RESPONSE_LIMIT: usize = 16;
+pub(super) const OUTPUT_CLOSED: &str = "Native worker output closed";
 
 pub(super) fn read_responses(
     mut reader: impl BufRead,
@@ -20,7 +21,7 @@ pub(super) fn read_responses(
             result => {
                 let error = match result {
                     Err(error) => error,
-                    _ => "Native worker output closed".into(),
+                    _ => OUTPUT_CLOSED.into(),
                 };
                 let _ = sender.try_send(Err(error));
                 break;

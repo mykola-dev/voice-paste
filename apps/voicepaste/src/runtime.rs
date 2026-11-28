@@ -86,6 +86,7 @@ pub enum Event {
     },
     State(State),
     Error(String),
+    CaptureFailed(String),
     Recovery {
         session: SessionId,
         message: String,
@@ -255,6 +256,7 @@ impl Runtime {
                                 let _ = sender.try_send(Event::Info("Model is not ready. Check Settings for status; start recording again to retry a failed download. Partial files are retained.".into()));
                                 continue;
                             }
+                            let was_recording = matches!(app.state(), State::Recording(_));
                             match app.toggle(now, preferences.current(), target) {
                                 Ok(Some(submission)) => {
                                     let id = submission.session;
@@ -291,6 +293,9 @@ impl Runtime {
                                     {
                                         report(&storage, &sender, error);
                                     }
+                                }
+                                Err(error) if was_recording => {
+                                    if !report_capture_failure(&storage, &sender, &thread_shutdown, error) { break; }
                                 }
                                 Err(error) => report(&storage, &sender, error),
                             }
@@ -342,7 +347,7 @@ impl Runtime {
                                     && device == "cpu"
                                 {
                                     let _ = sender.try_send(Event::Info(
-                                        "CUDA unavailable; auto mode selected CPU INT8".into(),
+                                            "CUDA Auto is using CPU INT8".into(),
                                     ));
                                 }
                             }
@@ -390,18 +395,12 @@ impl Runtime {
                     if !preferences.current().keep_in_memory && app.state() == State::Idle {
                         worker.release();
                     }
-                    if let State::Recording(id) = app.state() {
-                        // Device-loss/overflow is also detected without waiting for Stop.
-                        if app.recording_failed() {
-                            let _ = app.cancel(id);
-                            report(
-                                &storage,
-                                &sender,
-                                "Microphone failed or audio buffer overflowed; capture discarded"
-                                    .into(),
-                            );
-                            let _ = sender.try_send(Event::State(app.state()));
-                        }
+                    if let Some(result) = app.finish_failed_recording() {
+                        let message = match result {
+                            Ok(audio) => format!("Recording interrupted.\n\nRecording saved to:\n{}", audio.retain().display()),
+                            Err(error) => error,
+                        };
+                        if !report_capture_failure(&storage, &sender, &thread_shutdown, message) { break; }
                     }
                 }
                 if let Some(submission) = recovery.take() {
@@ -460,6 +459,17 @@ impl Drop for Runtime {
 fn report(storage: &Storage, sender: &SyncSender<Event>, error: String) {
     storage.log(&error);
     let _ = sender.try_send(Event::Error(error));
+}
+
+fn report_capture_failure(
+    storage: &Storage,
+    sender: &SyncSender<Event>,
+    shutdown: &AtomicBool,
+    error: String,
+) -> bool {
+    storage.log(&error);
+    reliable(sender, Event::State(State::Idle), shutdown)
+        && reliable(sender, Event::CaptureFailed(error), shutdown)
 }
 
 fn current_preparation(requested: u64, current: u64, active: bool) -> bool {

@@ -134,6 +134,14 @@ pub(super) async fn ui_session(
                     host.notify(&error, true);
                     message = error;
                 }
+                SessionEvent::CaptureFailed(error) => {
+                    if projection.state == State::Idle {
+                        host.error_dialog(&error);
+                    } else {
+                        host.notify(&error, true);
+                    }
+                    message = error;
+                }
                 SessionEvent::Recovery {
                     session,
                     message: error,

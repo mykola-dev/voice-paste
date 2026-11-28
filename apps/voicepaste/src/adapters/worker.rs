@@ -8,7 +8,7 @@ use std::{
 use voicepaste_application::{Submission, Transcription, TranscriptionEvent};
 use voicepaste_core::{
     SessionId,
-    settings::{Settings, TranscriptionOptions},
+    settings::{Device, Settings, TranscriptionOptions},
 };
 use voicepaste_protocol::{Generation, Request, RequestId, Response, VERSION};
 mod transport;
@@ -35,6 +35,7 @@ pub struct Worker {
     recovery: Option<Submission<AudioFile, FocusTarget>>,
     sent: bool,
     deadline: Option<Instant>,
+    cuda_failure: Option<String>,
 }
 
 impl Worker {
@@ -53,6 +54,7 @@ impl Worker {
             recovery: None,
             sent: false,
             deadline: None,
+            cuda_failure: None,
         }
     }
     fn initialize(&mut self, settings: &Settings) -> Result<(), String> {
@@ -79,11 +81,16 @@ impl Worker {
             audio_root: self.storage.temp.clone(),
             options: options.clone(),
         })?;
+        let timeout = if options.device == Device::CudaAuto {
+            45
+        } else {
+            180
+        };
         self.process = Some(process);
         self.options = Some(options);
         self.model = settings.model.clone();
         self.statistics_filter = Some(statistics_filter);
-        self.deadline = Some(Instant::now() + Duration::from_secs(180));
+        self.deadline = Some(Instant::now() + Duration::from_secs(timeout));
         Ok(())
     }
     fn send_pending(&mut self) -> Result<(), String> {
@@ -101,11 +108,55 @@ impl Worker {
                     audio: submission.audio.path.clone(),
                 })?;
             self.sent = true;
-            self.deadline = Some(Instant::now() + Duration::from_secs(600));
+            let timeout = if self.can_retry_on_cpu() {
+                // Allow startup headroom plus twice the audio duration.
+                // Capture produces mono 16 kHz PCM16 WAVs.
+                std::fs::metadata(&submission.audio.path)
+                    .map(|file| 20 + file.len() / 16_000)
+                    .unwrap_or(600)
+                    .min(600)
+            } else {
+                600
+            };
+            self.deadline = Some(Instant::now() + Duration::from_secs(timeout));
         }
         Ok(())
     }
+    fn can_retry_on_cpu(&self) -> bool {
+        self.pending.is_some()
+            && self
+                .options
+                .as_ref()
+                .is_some_and(|o| o.device == Device::CudaAuto)
+            && (!self.ready || self.actual_device == "cuda")
+    }
+
+    fn retry_on_cpu(&mut self, message: String) -> Option<TranscriptionEvent<FocusTarget>> {
+        if !self.can_retry_on_cpu() {
+            return Some(self.failed(message));
+        }
+        let pending = self.pending.take()?;
+        let mut settings = pending.1.settings.clone();
+        settings.device = Device::Cpu;
+        self.storage
+            .log(&format!("{message}; retrying on CPU INT8"));
+        // Initialize stops and joins the old process before launching the retry.
+        // Keep the submission outside release() so it retains the original
+        // target, settings, and WAV ownership.
+        let result = self.initialize(&settings);
+        self.pending = Some(pending);
+        self.cuda_failure = Some(message);
+        match result {
+            Ok(()) => None,
+            Err(error) => Some(self.failed(error)),
+        }
+    }
+
     fn failed(&mut self, message: String) -> TranscriptionEvent<FocusTarget> {
+        let message = match self.cuda_failure.take() {
+            Some(cuda) => format!("{cuda}\nCPU INT8 retry failed: {message}"),
+            None => message,
+        };
         let session = self.pending.as_ref().map(|(_, s)| s.session);
         // The child must stop using the file before ownership is transferred.
         drop(self.process.take());
@@ -211,17 +262,18 @@ impl Transcription<AudioFile, FocusTarget> for Worker {
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
-            return Some(self.failed("Native worker timed out".into()));
+            return self.retry_on_cpu("Native worker timed out".into());
         }
         let result = match self.process.as_ref()?.poll() {
             Ok(response) => response,
             Err(mpsc::TryRecvError::Empty) => return None,
             Err(mpsc::TryRecvError::Disconnected) => {
-                return Some(self.failed("Native worker output disconnected".into()));
+                return self.retry_on_cpu("Native worker output disconnected".into());
             }
         };
         let response = match result {
             Ok(response) => response,
+            Err(error) if error == transport::OUTPUT_CLOSED => return self.retry_on_cpu(error),
             Err(error) => return Some(self.failed(error)),
         };
         self.receive(response)
@@ -241,6 +293,7 @@ impl Transcription<AudioFile, FocusTarget> for Worker {
         self.statistics_filter = None;
         self.sent = false;
         self.deadline = None;
+        self.cuda_failure = None;
     }
 }
 
@@ -305,6 +358,7 @@ impl Worker {
                     return Some(self.failed("No speech detected".into()));
                 }
                 let (_, submission) = self.pending.take()?;
+                self.cuda_failure = None;
                 self.sent = false;
                 self.deadline = None;
                 // Export numeric metadata only. The session owner decides whether
@@ -347,14 +401,29 @@ impl Worker {
                 {
                     return Some(self.failed("Mismatched native worker error".into()));
                 }
+                if is_memory_error(&message) {
+                    return self.retry_on_cpu(message);
+                }
                 Some(self.failed(message))
             }
         }
     }
 }
 
-fn valid_device(policy: Option<voicepaste_core::settings::Device>, actual: &str) -> bool {
-    use voicepaste_core::settings::Device;
+fn is_memory_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "out of memory",
+        "out_of_memory",
+        "alloc_failed",
+        "cudaerrormemoryallocation",
+        "std::bad_alloc",
+    ]
+    .iter()
+    .any(|pattern| message.contains(pattern))
+}
+
+fn valid_device(policy: Option<Device>, actual: &str) -> bool {
     match policy {
         Some(Device::MetalOnly) => actual == "metal",
         Some(Device::Cpu) => actual == "cpu",
@@ -389,6 +458,38 @@ mod tests {
         }
         assert!(!valid_device(Some(Device::Cpu), "metal"));
         assert!(!valid_device(Some(Device::CudaAuto), "metal"));
+    }
+
+    #[test]
+    fn cuda_timeout_attempts_cpu_and_preserves_audio_if_retry_cannot_start() {
+        let mut fixture = Fixture::new();
+        let path = fixture.pending();
+        let worker = &mut fixture.worker;
+        worker.actual_device = "cuda".into();
+        worker.options.as_mut().unwrap().device = Device::CudaAuto;
+        let original = &mut worker.pending.as_mut().unwrap().1.settings;
+        original.device = Device::CudaAuto;
+        original.model = "invalid-test-model".into();
+        worker.deadline = Some(Instant::now());
+
+        let Some(TranscriptionEvent::Failed { session, message }) = worker.poll() else {
+            panic!("expected failed CPU initialization");
+        };
+        assert_eq!(session, Some(SessionId(3)));
+        assert!(message.contains("Native worker timed out\nCPU INT8 retry failed:"));
+        let recovery = worker.take_recovery().unwrap();
+        assert_eq!(recovery.settings.device, Device::CudaAuto);
+        assert_eq!(recovery.audio.path, path);
+        assert!(path.is_file());
+        assert!(worker.poll().is_none());
+    }
+
+    #[test]
+    fn memory_errors_trigger_fallback_without_misclassifying_other_failures() {
+        assert!(is_memory_error("CUDA failed with error out of memory"));
+        assert!(is_memory_error("CUBLAS_STATUS_ALLOC_FAILED"));
+        assert!(!is_memory_error("No speech detected"));
+        assert!(!is_memory_error("Invalid audio format"));
     }
 
     struct Fixture {
