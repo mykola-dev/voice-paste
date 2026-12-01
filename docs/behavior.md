@@ -8,7 +8,7 @@
   existing parser-supported config combinations, conflict handling and rollback.
   On macOS the choices are Right Option (default), Right Command, F8 and F12;
   a previously saved Right Control selection resolves to Right Option on load.
-- Escape cancels only the current recording, consuming the relevant key sequence;
+- In the default mode, Escape cancels only the current recording, consuming the relevant key sequence;
   cancellation must not transcribe, paste or change the clipboard.
 - Capture the target focus before recording. The overlay must never activate or
   steal focus. Restore the target before paste; on restoration failure, use current
@@ -19,6 +19,62 @@
   Clean up injected modifiers and report errors rather than pretending success.
 - Startup/audio/STT/no-speech errors return to a usable state. Stale session/worker
   results must never mutate the clipboard or paste.
+
+### Optional live phrase insertion
+
+- Settings → Transcription offers “Live transcription”.
+  It defaults on, including when absent from older settings. An explicitly saved
+  enabled/disabled choice and saved prompts are preserved. Turning it off restores
+  once-after-Stop mode and disables the pause/threshold controls; turning it on
+  enables those controls. The session snapshots all options at Start.
+- Pause: 200–2000 ms, default 600 ms. Silence threshold: -70 to -15 dBFS, default
+  -40 dBFS, measured as RMS of actual 16-kHz PCM in 20-ms frames (independent of
+  overlay gain). It is an audio-level threshold, not Silero's speech probability.
+  Segmenting uses the shared recording writer, without loading native ML into
+  the host or competing with inference. Optional worker Silero filtering is unchanged.
+- Keep up to 400 ms before detected speech. Require at least 260 ms of speech
+  before a pause cut; Stop flushes an open phrase even if it is shorter. Bound
+  phrases to 30 seconds, preferring the quietest 100-ms window in the final five
+  seconds, retaining the tail without overlap. Silence between phrases is omitted
+  from inference; the full original PCM remains the recovery source until success.
+- Orca-style offline finalization: phrase decodes produce an internal preview
+  used for reuse and pacing only; it is not shown in the overlay. Accumulate phrase PCM
+  in a span capped at 30 seconds. Finalize when captured audio advances 20 seconds
+  past the last coverage report, before adding a phrase would exceed the span
+  bound, or on Stop. Decode multiple phrases together for punctuation/context;
+  reuse the result when there is exactly one already decoded phrase. Stop's open
+  tail is decoded only for finalization, without a redundant preview pass.
+  Paste each final once; never rewrite already inserted text or strip punctuation
+  heuristically. This can delay the first paste; preview text is never pasted.
+- Capture continues during decoding. Finalized preview/final WAV jobs and reuse
+  markers share one FIFO and one native request in flight. Capture/application
+  queues each hold eight jobs. Stop can fold both queues and up to six bounded
+  resampler/finalization jobs into a drain queue capped at 22. Overload is a visible
+  error with recoverable original audio. The whole recording is never replayed
+  automatically. `Draining` ignores toggles but accepts Escape.
+- After two consecutive preview decodes take longer than the input interval they
+  cover (including omitted silence), disable pause cuts for this session only.
+  Measure VAD/preparation/inference work, excluding model loading and queue wait.
+  Keep the 30-second hard bound and Stop flush. Fast results reset the counter;
+  finals, duplicates and stale results cannot trigger the policy. A new recording
+  restores pause cuts. This scheduling policy does not guarantee faster inference.
+- Session/chunk/request/worker-generation checks reject stale, repeated or
+  out-of-order results before preview or paste. Empty finals do not modify the clipboard.
+  Join nonempty finalized blocks with a space, except before closing punctuation.
+- Escape discards pending phrases and stops the worker reader before deleting
+  disposable chunk files. Text already inserted stays; there is no rollback or
+  automatic whole-recording retry. Shutdown, capture/STT/queue/paste errors retain
+  the original audio, rather than replaying already inserted text.
+- Each finalized block uses the same paste path as once-after-Stop delivery: restore
+  the original target before paste, with current-focus fallback if restoration
+  fails. Switching windows/applications does not stop recording, decoding or the
+  pending queue. The overlay stays nonactivating. Field/caret changes inside the
+  target are not tracked. Native focus/paste and visual acceptance remain device
+  checks; deterministic/native-worker tests do not prove them.
+- Statistics describe successful nonempty native decode calls, including preview
+  and finalization work. Audio seconds can include the same speech in both passes;
+  they represent processed audio rather than unique recording duration. Reused
+  one-phrase finals do not create another native request or statistics sample.
 
 ## Audio, model and worker policy
 
@@ -36,6 +92,22 @@
   and after saving a different model, without a confirmation prompt. A retry after
   failure or cancellation also requires no confirmation; errors are still reported.
   File-only mode remains offline, and builds and Settings-only mode do not download.
+- Windows also offers `parakeet-tdt-0.6b-v3` (Parakeet TDT v3): pinned INT8 and FP32
+  encoder/joint, external FP32 weights, vocabulary and NeMo frontend ONNX graphs.
+  CPU uses INT8; CUDA-only uses FP32 and fails rather than switching to CPU.
+  Auto prefers CUDA and reports the actual CPU device when native GPU setup fails;
+  subsequent memory/worker/timeout recovery uses the shared worker owner.
+  GPU model load verifies executed encoder/joint neural kernels using a bounded
+  silence warm-up profile; shape metadata, audio preparation and VAD remain CPU.
+  Temporary profiles are deleted and user audio is never profiled.
+  Both weight variants are provisioned together (about 3.0 GiB).
+  Language detection is automatic. Whisper beam,
+  forced-language and initial-prompt controls are inactive; their saved values stay
+  intact. Ukrainian cleanup still follows the saved Ukrainian/bilingual setting.
+  NeMo frontend preparation and TDT inference are measured separately. Batch input
+  is decoded in chunks of at most 30 seconds, choosing a quiet 100-ms window in
+  the final five seconds when a cut is needed. All PCM is retained in order.
+  Paste remains once after Stop. Live phrase insertion is a separate planned mode.
 - CPU stays CPU. On Windows, CUDA-only fails instead of silently falling back;
   Auto mode may fall back on eligible errors and reports the actual device. On
   macOS, Metal-only fails rather than silently falling back to CPU.

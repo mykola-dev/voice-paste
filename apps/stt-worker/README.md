@@ -8,6 +8,14 @@ claim macOS device qualification.
 Normal execution uses no Python/.NET interpreter or CUDA SDK. Only this process
 loads CT2/ONNX Runtime/cuBLAS. Host owns its pipes, deadlines and kill-on-close Job.
 
+Parakeet TDT v3 uses ONNX Runtime CUDA FP32 or CPU INT8 in this same worker.
+Auto prefers CUDA, reports CPU fallback on initialization failure, and retains
+the shared worker recovery for runtime memory errors, exits and timeouts.
+CUDA-only requires executed neural GPU kernels; startup verifies them using a
+silence warm-up profile, then removes the temporary profile before user audio.
+NeMo features, VAD, TDT control flow and small shape operations remain on CPU.
+Both pinned weight variants are prepared by the existing model lifecycle.
+
 Implemented pipeline: PCM16 mono 16 kHz → optional Silero v6 CPU VAD → global
 80/128-mel frontend → language detection/forced language and tokenizer prompt →
 timestamp-aware generation/seek → temperature fallback, silence checks and
@@ -21,15 +29,18 @@ Native inputs are acquired from SHA-256-pinned official archives into ignored
 `build/cache/prepared-native/`; override with `--native-runtime-source <directory>`.
 It must contain `ctranslate2.dll` (4.7.1), `libiomp5md.dll`,
 `cublas64_12.dll`, `cublasLt64_12.dll`, `onnxruntime.dll`, `silero_vad_v6.onnx`,
-`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`. These are native
+`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`, plus the
+ONNX CUDA provider/shared DLLs, CUDA runtime/cuFFT/NVRTC and cuDNN 9 component DLLs
+listed in `xtask/native-inputs.json`. These are native
 dependencies of the Rust worker, not a Python runtime. No installed Python packages,
 legacy application or CUDA SDK supply them. Matching source headers are acquired
 from CT2 revision `226c95d94e660c48b11c62e108886b7ef76d589d`. Builds never install
 SDKs or download speech models. See [native inputs](../../docs/native-inputs.md)
 for the lock, inventory and remaining redistribution/clean-machine acceptance.
 
-The validated Windows CT2 4.7.1 binary uses cuBLAS, not cuDNN; do not bundle the
-cuDNN dispatcher or its component libraries for this binary. CUDA-only and CPU
+The validated Windows CT2 4.7.1 binary uses cuBLAS, not cuDNN. The newly bundled
+cuDNN dispatcher/component libraries serve Parakeet's ONNX CUDA provider.
+CT2 CUDA-only and CPU
 model initialization/transcription passed in a separate no-cuDNN folder, with
 VAD on/off and app-local CRT/ORT modules verified. Synthetic audio without VAD
 exercised CUDA inference and loaded app-local cuBLAS. This is dependency evidence,

@@ -566,8 +566,24 @@ mod tests {
     #[test]
     fn embedded_lock_is_valid_and_complete() {
         let inputs = inputs().unwrap();
-        assert_eq!(inputs.runtime_files.len(), 10);
-        assert_eq!(inputs.archives.len(), 4);
+        for required in [
+            "onnxruntime.dll",
+            "onnxruntime_providers_cuda.dll",
+            "onnxruntime_providers_shared.dll",
+            "cudnn64_9.dll",
+            "cudart64_12.dll",
+            "cufft64_11.dll",
+            "nvrtc64_120_0.dll",
+            "nvrtc-builtins64_129.dll",
+        ] {
+            assert!(inputs.runtime_files.iter().any(|file| file == required));
+            assert!(
+                inputs
+                    .archives
+                    .iter()
+                    .any(|archive| archive.files.values().any(|file| file == required))
+            );
+        }
         for name in inputs.host_files.iter().chain(&inputs.runtime_files) {
             files::safe_path(name).unwrap();
         }

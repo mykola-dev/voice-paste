@@ -1,5 +1,16 @@
 # Source attribution (partial inventory)
 
+Parakeet TDT v3 weights: NVIDIA, CC-BY-4.0,
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+The INT8 ONNX export and NeMo frontend are distributed by Ilya Stupakov:
+https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx
+The graph ABI reference is onnx-asr at
+https://github.com/istupakov/onnx-asr/tree/0f2e6efc380e4eeef6f63df97fff3f7cc6813cff
+Copyright (c) 2025 Ilya Stupakov. Its code and frontend are under the MIT
+license reproduced below. Model weights retain NVIDIA's CC-BY-4.0 terms:
+https://creativecommons.org/licenses/by/4.0/
+The model files are downloaded separately, not bundled with the application.
+
 The frontend, VAD segmentation and Whisper decoding/tokenizer policy are adapted
 from faster-whisper 1.2.1:
 https://github.com/SYSTRAN/faster-whisper/tree/65882eee9f5cdbeeb2d877f1131d48cf241b327d
@@ -13,6 +24,13 @@ The macOS worker also links whisper.cpp 1.8.3 and its bundled GGML, distributed
 through locked `whisper-rs-sys` 0.15.0, under this same MIT license:
 
 Copyright (c) 2023-2024 The ggml authors
+
+The shared offline dictation span/finalization algorithm is adapted from Orca:
+https://github.com/stablyai/orca/tree/9d61410617216f202b6af272abc04a3c0f72bb12/src/main/speech
+(`stt-transcribe-cpp-recognizer.ts`, `stt-offline-audio-chunker.ts`), under
+this same MIT license:
+
+Copyright (c) 2026 Lovecast Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

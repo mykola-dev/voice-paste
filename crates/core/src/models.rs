@@ -1,5 +1,7 @@
 use serde::Deserialize;
 
+pub const PARAKEET_ID: &str = "parakeet-tdt-0.6b-v3";
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Artifact {
     pub path: String,
@@ -56,10 +58,13 @@ pub fn find(name: &str) -> Result<Model, String> {
 }
 
 /// Visible label for the Settings model dropdown. Internal ids, saved configs
-/// and on-disk model folders stay unchanged; only the label carries the
-/// Whisper prefix so the model family is obvious.
+/// and on-disk model folders stay unchanged; the label identifies the model family.
 pub fn display_name(name: &str) -> String {
-    format!("Whisper {name}")
+    if name == PARAKEET_ID {
+        "Parakeet TDT v3".into()
+    } else {
+        format!("Whisper {name}")
+    }
 }
 
 /// Reverse of `display_name` for dropdown selections. Labels that do not match
@@ -74,6 +79,12 @@ pub fn id_from_display_for(label: &str, platform: crate::settings::SettingsPlatf
 }
 
 pub fn id_from_display_in(label: &str, models: &[Model]) -> String {
+    if let Some(model) = models
+        .iter()
+        .find(|model| display_name(&model.name) == label)
+    {
+        return model.name.clone();
+    }
     match label.strip_prefix("Whisper ") {
         Some(id) if models.iter().any(|model| model.name == id) => id.to_owned(),
         _ => label.to_owned(),
@@ -83,6 +94,40 @@ pub fn id_from_display_in(label: &str, models: &[Model]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parakeet_is_pinned_and_distinct_from_whisper() {
+        let model = find(PARAKEET_ID).unwrap();
+        assert_eq!(display_name(&model.name), "Parakeet TDT v3");
+        assert_eq!(id_from_display("Parakeet TDT v3"), PARAKEET_ID);
+        assert_eq!(model.revision.len(), 40);
+        assert_eq!(model.files.len(), 7);
+        for path in [
+            "encoder-model.int8.onnx",
+            "decoder_joint-model.int8.onnx",
+            "nemo128.onnx",
+            "vocab.txt",
+            "encoder-model.onnx",
+            "encoder-model.onnx.data",
+            "decoder_joint-model.onnx",
+        ] {
+            let artifact = model.files.iter().find(|file| file.path == path).unwrap();
+            assert!(artifact.bytes > 0);
+            assert_eq!(artifact.sha256.len(), 64);
+            assert!(artifact.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
+        let mut settings =
+            crate::settings::Settings::from_json(crate::settings::INITIAL_SETTINGS).unwrap();
+        let prompt = "Keep my saved vocabulary Україна";
+        settings.custom_initial_prompt = prompt.into();
+        settings.model = PARAKEET_ID.into();
+        settings.device = crate::settings::Device::Cpu;
+        settings.validate().unwrap();
+        assert_eq!(settings.custom_initial_prompt, prompt);
+        settings.device = crate::settings::Device::CudaOnly;
+        settings.validate().unwrap();
+        settings.device = crate::settings::Device::CudaAuto;
+        settings.validate().unwrap();
+    }
     #[test]
     fn macos_catalog_has_only_full_size_pinned_ggml_models_and_independent_vad() {
         let models = catalog_for(crate::settings::SettingsPlatform::Macos).unwrap();

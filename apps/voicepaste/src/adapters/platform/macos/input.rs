@@ -66,7 +66,9 @@ impl Input {
         })
     }
     pub fn arm(&self, state: voicepaste_core::State) {
-        let session = if let voicepaste_core::State::Recording(id) = state {
+        let session = if let voicepaste_core::State::Recording(id)
+        | voicepaste_core::State::Draining(id) = state
+        {
             id.0
         } else {
             0

@@ -19,9 +19,38 @@
   **4.7.1** and macOS uses whisper.cpp/Metal. Only the worker loads native ML
   libraries. Normal use requires no Python or .NET.
 
+Windows worker composition also selects a Parakeet TDT v3 ONNX adapter using the
+pinned catalog identity. It uses dynamically loaded ONNX Runtime with packaged
+CUDA 12/cuDNN 9 runtime DLLs. CPU selects INT8 graphs, CUDA selects FP32 graphs;
+Auto tries GPU first and reports CPU fallback on native initialization failure.
+CPU fallback of actual neural kernels is rejected using a startup execution profile;
+CPU shape operations and preprocessing are expected. The profile ends before user audio.
+NeMo frontend, encoder and joint sessions stay inside the worker. Model preparation,
+verification, cancellation, worker lifetime/IPC, capture and paste retain their shared
+owners. This first catalog addition is Windows-only; macOS Parakeet packaging and
+device qualification remain in the backlog rather than a second application path.
+
 Concrete adapters depend on inner contracts and are wired explicitly. Resource
 owners handle cancellation, stale completions, bounded queues and shutdown.
 See [engineering rules](engineering-principles.md).
+
+Optional live insertion remains in this same application: `core/phrases.rs` owns
+bounded RMS/dBFS pause segmentation; the existing resampling/audio writer writes
+the full recovery WAV and finalized disposable phrases. `application/live.rs`
+owns bounded ordering, preview/final result routing, one outstanding `ChunkId`,
+single-phrase result reuse, stop/drain, spacing and stale delivery rejection.
+`core/phrases/span.rs` owns the 20-second coverage/30-second PCM span rules;
+the writer materializes bounded jobs without ML in the host. Two slow previews
+signal the session-owned writer to stop pause cuts, retaining hard cuts and flush.
+Worker-native request/generation checks retain their owner;
+chunk identity is application metadata, not a second IPC protocol. The shared
+runtime routes completions, statistics and recovery. Both delivery modes share
+one paste port; platform adapters restore the original target and perform
+clipboard/input effects, without a separate foreground guard for live phrases. `State::Draining`
+arms the existing session-tagged Escape path on both adapters while using the same
+shared busy overlay. No second UI, audio scenario, worker loop or OS branch exists.
+Preview text has one shared GPUI path, is session-scoped and bounded to 240 Unicode
+characters, and is cleared on commit/cancel before the native overlay's exit fade.
 
 ### macOS branch status
 

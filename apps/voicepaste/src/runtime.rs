@@ -151,6 +151,9 @@ impl Runtime {
                 if preparation.is_some() && !reliable(&sender, Event::PreparationStarted { generation: preparation_generation, model: preferences.current().model.clone() }, &thread_shutdown) { return; }
                 loop {
                     if thread_shutdown.load(Ordering::Acquire) {
+                        if app.live_session().is_some() {
+                            storage.log(&fail_live(&mut app, &mut worker, "Live dictation stopped by shutdown".into()));
+                        }
                         // Stop capture before disk commits or native-child waits;
                         // quitting must not keep the microphone live behind UI teardown.
                         if let Err(error)=app.shutdown(){storage.log(&error);}
@@ -225,10 +228,12 @@ impl Runtime {
                             if !reliable(&sender, Event::ModelAvailability { id, model, ready }, &thread_shutdown) { break; }
                         }
                         Ok(Command::Cancel(id)) => {
+                            let cancel_live = app.live_session() == Some(id);
                             if let Err(error) = app.cancel(id) {
                                 report(&storage, &sender, error);
                             }
-                            let _ = sender.try_send(Event::State(app.state()));
+                            if cancel_live { worker.cancel_live(); }
+                            if !reliable(&sender, Event::State(app.state()), &thread_shutdown) { break; }
                         }
                         Ok(Command::RecoveryChoice { session, retry }) => {
                             if recovery.as_ref().is_some_and(|s| s.session == session) {
@@ -245,7 +250,7 @@ impl Runtime {
                                     app.complete(session);
                                     report(&storage, &sender, format!("Recording retained for recovery: {}", path.display()));
                                 }
-                                let _ = sender.try_send(Event::State(app.state()));
+                                if !reliable(&sender, Event::State(app.state()), &thread_shutdown) { break; }
                             }
                         }
                         Ok(Command::Toggle { now, target }) => {
@@ -257,10 +262,17 @@ impl Runtime {
                                 continue;
                             }
                             let was_recording = matches!(app.state(), State::Recording(_));
-                            match app.toggle(now, preferences.current(), target) {
+                            let mut session_settings = preferences.current().clone();
+                            if capture_preview {
+                                session_settings.live_paste = Some(voicepaste_core::settings::LivePasteSettings {
+                                    enabled: false,
+                                    ..Default::default()
+                                });
+                            }
+                            match app.toggle(now, &session_settings, target) {
                                 Ok(Some(submission)) => {
                                     let id = submission.session;
-                                    let _ = sender.try_send(Event::State(app.state()));
+                                    if !reliable(&sender, Event::State(app.state()), &thread_shutdown) { break; }
                                     if capture_preview {
                                         match submission.audio.remove() {
                                             Ok(()) => {
@@ -295,11 +307,12 @@ impl Runtime {
                                     }
                                 }
                                 Err(error) if was_recording => {
+                                    let error = if app.live_session().is_some() { fail_live(&mut app, &mut worker, error) } else { error };
                                     if !report_capture_failure(&storage, &sender, &thread_shutdown, error) { break; }
                                 }
                                 Err(error) => report(&storage, &sender, error),
                             }
-                            let _ = sender.try_send(Event::State(app.state()));
+                            if !reliable(&sender, Event::State(app.state()), &thread_shutdown) { break; }
                             if preferences.current().debug_logging {
                                 storage.log(&format!("Toggle finished; state {:?}", app.state()));
                             }
@@ -333,6 +346,17 @@ impl Runtime {
                         if let Some(task) = &preparation { let _ = sender.try_send(Event::ModelStatus { message:task.progress.snapshot(), preparing:true, downloading:task.progress.downloading() }); }
                         last_progress=Instant::now();
                     }
+                    let before_live = app.state();
+                    if !capture_preview && let Some(result) = app.poll_live(&mut paste) {
+                        let result = result.and_then(|submission| worker.submit(submission));
+                        if let Err(error) = result {
+                            let error = fail_live(&mut app, &mut worker, error);
+                            storage.log(&error);
+                            if !reliable(&sender, Event::State(app.state()), &thread_shutdown)
+                                || !reliable(&sender, Event::Error(error), &thread_shutdown) { break; }
+                        }
+                    }
+                    if app.state() != before_live && !reliable(&sender, Event::State(app.state()), &thread_shutdown) { break; }
                     while let Some(event) = worker.poll() {
                         match event {
                             TranscriptionEvent::Ready { device, statistics: sample } => {
@@ -353,25 +377,44 @@ impl Runtime {
                             }
                             TranscriptionEvent::Completed {
                                 session,
+                                chunk,
                                 text,
                                 target,
                                 shortcut,
                                 statistics: sample,
                             } => {
-                                let accepted = app.state() == State::Transcribing(session);
-                                if let Err(error) =
-                                    app.deliver(session, &text, target, shortcut, &mut paste)
+                                let accepted = app.accepts(session, chunk);
+                                let is_live = app.live_session() == Some(session);
+                                let adaptation = sample.as_ref().map_or(Ok(false), |sample|
+                                    app.note_live_decode(session, chunk, sample.measurement));
+                                if matches!(&adaptation, Ok(true)) {
+                                    storage.log("Live phrase decoding fell behind twice; using bounded 30-second phrases until Stop");
+                                }
+                                if let Err(error) = adaptation.and_then(|_|
+                                    app.deliver_result(session, chunk, &text, target, shortcut, &mut paste))
                                 {
-                                    report(&storage, &sender, error);
+                                    if is_live {
+                                        let error = fail_live(&mut app, &mut worker, error);
+                                        storage.log(&error);
+                                        if !reliable(&sender, Event::State(app.state()), &thread_shutdown)
+                                            || !reliable(&sender, Event::Error(error), &thread_shutdown) { break; }
+                                    } else { report(&storage, &sender, error); }
                                 }
                                 if accepted && let Some(sample) = sample
                                     && let Err(error) = statistics.as_ref().map_err(Clone::clone).and_then(|db| db.record(&sample))
                                 {
                                     storage.log(&format!("Transcription statistics not recorded: {error}"));
                                 }
-                                let _ = sender.try_send(Event::State(app.state()));
+                                if !reliable(&sender, Event::State(app.state()), &thread_shutdown) { break; }
                             }
                             TranscriptionEvent::Failed { session, message } => {
+                                if app.live_session().is_some() && session.is_none_or(|id| app.live_session() == Some(id)) {
+                                    let message = fail_live(&mut app, &mut worker, message);
+                                    storage.log(&message);
+                                    if !reliable(&sender, Event::State(app.state()), &thread_shutdown)
+                                        || !reliable(&sender, Event::Error(message), &thread_shutdown) { break; }
+                                    continue;
+                                }
                                 let failed = worker.take_recovery();
                                 if let Some(submission) = failed {
                                     if app.state() == State::Transcribing(submission.session) && submission.settings.enable_vad {
@@ -388,20 +431,25 @@ impl Runtime {
                                     app.complete(session);
                                 }
                                 report(&storage, &sender, message);
-                                let _ = sender.try_send(Event::State(app.state()));
+                                if !reliable(&sender, Event::State(app.state()), &thread_shutdown) { break; }
                             }
                         }
                     }
                     if !preferences.current().keep_in_memory && app.state() == State::Idle {
                         worker.release();
                     }
+                    let was_live = app.live_session().is_some();
                     if let Some(result) = app.finish_failed_recording() {
+                        if was_live { worker.cancel_live(); }
                         let message = match result {
                             Ok(audio) => format!("Recording interrupted.\n\nRecording saved to:\n{}", audio.retain().display()),
                             Err(error) => error,
                         };
                         if !report_capture_failure(&storage, &sender, &thread_shutdown, message) { break; }
                     }
+                }
+                if app.live_session().is_some() {
+                    storage.log(&fail_live(&mut app, &mut worker, "Live dictation stopped by shutdown".into()));
                 }
                 if let Some(submission) = recovery.take() {
                     let path = submission.audio.retain();
@@ -433,6 +481,28 @@ impl Runtime {
             let _ = thread.join();
         }
     }
+}
+
+fn fail_live(
+    app: &mut Dictation<Microphone, FocusTarget>,
+    worker: &mut Worker,
+    mut message: String,
+) -> String {
+    let recording = app.abort_live();
+    worker.cancel_live();
+    // A failed chunk is not a safe replay source after earlier phrases were pasted.
+    // Preserve the complete original, without offering automatic whole-session retry.
+    drop(worker.take_recovery());
+    if let Some(result) = recording {
+        match result {
+            Ok(audio) => message.push_str(&format!(
+                "\nOriginal recording retained for recovery:\n{}",
+                audio.retain().display()
+            )),
+            Err(error) => message.push_str(&format!("\n{error}")),
+        }
+    }
+    message
 }
 
 fn reliable(sender: &SyncSender<Event>, mut event: Event, shutdown: &AtomicBool) -> bool {

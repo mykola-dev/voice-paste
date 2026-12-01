@@ -1,7 +1,11 @@
 #[cfg(target_os = "windows")]
+mod backend;
+#[cfg(target_os = "windows")]
 mod engine;
 #[cfg(target_os = "windows")]
 mod frontend;
+#[cfg(target_os = "windows")]
+mod parakeet;
 #[cfg(target_os = "windows")]
 mod pipeline;
 #[cfg(target_os = "macos")]
@@ -13,6 +17,11 @@ mod vad;
 mod vad_policy;
 use std::{io, path::PathBuf};
 use voicepaste_protocol::{Request, Response, VERSION, read, write};
+
+pub(crate) struct Transcribed {
+    pub text: String,
+    pub measurement: voicepaste_core::statistics::Measurement,
+}
 
 fn run() -> Result<(), String> {
     let mut input = io::stdin().lock();
@@ -36,7 +45,11 @@ fn run() -> Result<(), String> {
         .parent()
         .ok_or("Worker has no executable directory")?
         .to_owned();
-    let mut pipeline = match pipeline::Pipeline::open(&model, &runtime, options) {
+    #[cfg(target_os = "windows")]
+    use backend::Pipeline;
+    #[cfg(target_os = "macos")]
+    use pipeline::Pipeline;
+    let mut pipeline = match Pipeline::open(&model, &runtime, options) {
         Ok(pipeline) => pipeline,
         Err(message) => {
             write(
@@ -57,7 +70,16 @@ fn run() -> Result<(), String> {
             generation,
             device: pipeline.device().into(),
             mels: pipeline.mels(),
-            model_loading_us: pipeline.model_loading_us,
+            model_loading_us: {
+                #[cfg(target_os = "windows")]
+                {
+                    pipeline.model_loading_us()
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    pipeline.model_loading_us
+                }
+            },
         },
     )?;
     while let Some(request) = read(&mut input)? {

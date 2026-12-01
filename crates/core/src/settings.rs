@@ -13,6 +13,8 @@ pub struct Settings {
     pub device: Device,
     pub language_mode: Language,
     pub enable_vad: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_paste: Option<LivePasteSettings>,
     pub keep_in_memory: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub start_at_login: bool,
@@ -37,6 +39,35 @@ pub struct Settings {
 
 fn is_false(value: &bool) -> bool {
     !value
+}
+
+/// Input-level segmentation policy; dBFS is RMS relative to full-scale PCM.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LivePasteSettings {
+    pub enabled: bool,
+    pub pause_ms: u16,
+    pub silence_dbfs: i16,
+}
+impl Default for LivePasteSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            pause_ms: 600,
+            silence_dbfs: -40,
+        }
+    }
+}
+impl LivePasteSettings {
+    pub fn validate(self) -> Result<(), String> {
+        if !(200..=2000).contains(&self.pause_ms) {
+            return Err("Live insertion pause must be 200..2000 ms".into());
+        }
+        if !(-70..=-15).contains(&self.silence_dbfs) {
+            return Err("Silence threshold must be -70..-15 dBFS".into());
+        }
+        Ok(())
+    }
 }
 
 /// Shared appearance intent; adapters choose native material support, never defaults.
@@ -262,6 +293,7 @@ impl Settings {
 
     /// Validate shared fields against the explicitly supplied model catalog.
     pub fn validate_with_models(&self, models: &[crate::models::Model]) -> Result<(), String> {
+        self.live_paste.unwrap_or_default().validate()?;
         if self
             .waveform_amplification
             .is_some_and(|value| !(1..=50).contains(&value))
@@ -364,6 +396,58 @@ impl Hotkey {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_options_default_on_validate_and_preserve_saved_choices_and_prompts() {
+        let initial = Settings::initial().unwrap();
+        assert_eq!(initial.live_paste, Some(LivePasteSettings::default()));
+        let mut legacy = serde_json::to_value(&initial).unwrap();
+        legacy.as_object_mut().unwrap().remove("livePaste");
+        legacy["customInitialPrompt"] = "Збережений prompt".into();
+        let old = Settings::from_json(&legacy.to_string()).unwrap();
+        assert!(old.live_paste.unwrap_or_default().enabled);
+        assert_eq!(old.custom_initial_prompt, "Збережений prompt");
+        legacy["livePaste"] = serde_json::json!({"enabled": false});
+        let disabled = Settings::from_json(&legacy.to_string()).unwrap();
+        assert!(!disabled.live_paste.unwrap().enabled);
+        assert_eq!(disabled.custom_initial_prompt, "Збережений prompt");
+        assert_eq!(
+            Settings::from_json(&serde_json::to_string(&disabled).unwrap()).unwrap(),
+            disabled
+        );
+        let mut settings = old.clone();
+        settings.custom_initial_prompt = "Збережений prompt".into();
+        settings.live_paste = Some(LivePasteSettings {
+            enabled: true,
+            pause_ms: 900,
+            silence_dbfs: -48,
+        });
+        settings.validate().unwrap();
+        assert_eq!(
+            Settings::from_json(&serde_json::to_string(&settings).unwrap()).unwrap(),
+            settings
+        );
+        for invalid in [
+            LivePasteSettings {
+                pause_ms: 199,
+                ..Default::default()
+            },
+            LivePasteSettings {
+                pause_ms: 2001,
+                ..Default::default()
+            },
+            LivePasteSettings {
+                silence_dbfs: -71,
+                ..Default::default()
+            },
+            LivePasteSettings {
+                silence_dbfs: -14,
+                ..Default::default()
+            },
+        ] {
+            settings.live_paste = Some(invalid);
+            assert!(settings.validate().is_err());
+        }
+    }
     #[test]
     fn model_validation_uses_explicit_catalog_instead_of_windows_catalog() {
         let mut settings = Settings::initial_for(SettingsPlatform::Macos).unwrap();

@@ -170,6 +170,7 @@ mod tests {
             State::Idle,
             State::Recording(voicepaste_core::SessionId(1)),
             State::Transcribing(voicepaste_core::SessionId(1)),
+            State::Draining(voicepaste_core::SessionId(1)),
         ] {
             let items = menu::items(state);
             let expected = items.len();
@@ -180,7 +181,7 @@ mod tests {
             let flags = unsafe { GetMenuState(handle, TOGGLE as u32, MF_BYCOMMAND) };
             assert_eq!(
                 flags & MF_GRAYED != 0,
-                matches!(state, State::Transcribing(_))
+                matches!(state, State::Transcribing(_) | State::Draining(_))
             );
             drop(menu);
             assert_eq!(unsafe { IsMenu(handle) }, 0);

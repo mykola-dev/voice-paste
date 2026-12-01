@@ -9,6 +9,7 @@ build = "build.rs"
 voicepaste-core = { path = "../../crates/core" }
 voicepaste-protocol = { path = "../../crates/protocol" }
 hound = "=3.5.1"
+serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "=0.16.0", default-features = false, features = ["metal"] }
@@ -17,9 +18,10 @@ whisper-rs-sys = "=0.15.0"
 [target.'cfg(target_os = "windows")'.dependencies]
 rustfft = "=6.4.1"
 tokenizers = { version = "=0.23.1", default-features = false, features = ["fancy-regex"] }
-ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "cuda"] }
 ort-sys = { version = "=2.0.0-rc.10", default-features = false }
 flate2 = "=1.1.5"
+tempfile = "=3.27.0"
 
 [build-dependencies]
 cc = "=1.10.0"

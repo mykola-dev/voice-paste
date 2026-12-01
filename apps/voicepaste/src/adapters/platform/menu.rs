@@ -27,7 +27,7 @@ pub(super) fn items(state: State) -> [MenuItem; 5] {
             } else {
                 "Start recording"
             },
-            enabled: !matches!(state, State::Transcribing(_)),
+            enabled: !matches!(state, State::Transcribing(_) | State::Draining(_)),
         },
         MenuItem::Separator,
         MenuItem::Command {
@@ -55,6 +55,7 @@ mod tests {
             (State::Idle, "Start recording", true),
             (State::Recording(SessionId(1)), "Stop recording", true),
             (State::Transcribing(SessionId(1)), "Start recording", false),
+            (State::Draining(SessionId(1)), "Start recording", false),
         ] {
             assert_eq!(
                 items(state),

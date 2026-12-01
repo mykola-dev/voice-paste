@@ -104,7 +104,7 @@ pub(in crate::adapters::platform) fn detach() {
 pub(in crate::adapters::platform) fn recording(state: State) {
     SESSION.store(
         match state {
-            State::Recording(id) => id.0,
+            State::Recording(id) | State::Draining(id) => id.0,
             _ => 0,
         },
         Ordering::Release,

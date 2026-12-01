@@ -1,12 +1,17 @@
 use std::time::Duration;
+mod live;
 pub mod settings;
+use live::Live;
+pub use voicepaste_core::phrases::LiveChunk;
+pub type FinishedLive<A> = (A, Vec<LiveChunk<A>>);
 use voicepaste_core::{
     SessionId, State,
     settings::{PasteShortcut, Settings},
 };
 
 /// The consumer carries an adapter-owned target by value, without interpreting
-/// it. No native handles, cloning or ownership of another app's window required.
+/// it. Native identities never enter application logic; live delivery clones only
+/// adapter-provided borrowed snapshots, while regular delivery transfers ownership.
 pub trait Paste<T> {
     fn paste(&mut self, text: &str, target: T, shortcut: PasteShortcut) -> Result<(), String>;
 }
@@ -18,6 +23,7 @@ pub enum TranscriptionEvent<T> {
     },
     Completed {
         session: SessionId,
+        chunk: Option<voicepaste_core::ChunkId>,
         text: String,
         target: T,
         shortcut: PasteShortcut,
@@ -43,10 +49,30 @@ pub trait AudioCapture {
     fn finish(&mut self, recording: Self::Recording) -> Result<Self::Audio, String>;
     fn discard(&mut self, recording: Self::Recording) -> Result<(), String>;
     fn failed(&self, recording: &Self::Recording) -> bool;
+    fn start_live(
+        &mut self,
+        _: SessionId,
+        _: voicepaste_core::settings::LivePasteSettings,
+    ) -> Result<Self::Recording, String> {
+        Err("Live segmentation is not supported by this audio adapter".into())
+    }
+    fn next_chunk(
+        &mut self,
+        _: &mut Self::Recording,
+    ) -> Option<Result<LiveChunk<Self::Audio>, String>> {
+        None
+    }
+    fn lengthen_live_phrases(&mut self, _: &mut Self::Recording) -> Result<(), String> {
+        Err("Adaptive live segmentation is not supported by this audio adapter".into())
+    }
+    fn finish_live(&mut self, _: Self::Recording) -> Result<FinishedLive<Self::Audio>, String> {
+        Err("Live segmentation is not supported by this audio adapter".into())
+    }
 }
 
 pub struct Submission<A, T> {
     pub session: SessionId,
+    pub chunk: Option<voicepaste_core::ChunkId>,
     pub audio: A,
     pub settings: Settings,
     pub target: T,
@@ -66,6 +92,7 @@ pub struct Dictation<C: AudioCapture, T> {
     active: Option<Active<C::Recording, T>>,
     next_id: u64,
     last_toggle: Option<Duration>,
+    live: Option<Live<C::Audio, T>>,
 }
 
 impl<C: AudioCapture, T> Dictation<C, T> {
@@ -77,6 +104,7 @@ impl<C: AudioCapture, T> Dictation<C, T> {
             active: None,
             next_id: 0,
             last_toggle: None,
+            live: None,
         }
     }
     pub fn state(&self) -> State {
@@ -87,6 +115,7 @@ impl<C: AudioCapture, T> Dictation<C, T> {
             .active
             .take_if(|active| self.capture.failed(&active.recording))?;
         self.state = State::Idle;
+        self.live = None;
         Some(self.capture.finish(active.recording))
     }
 
@@ -111,7 +140,13 @@ impl<C: AudioCapture, T> Dictation<C, T> {
                     .checked_add(1)
                     .ok_or("Session counter exhausted")?;
                 let id = SessionId(self.next_id);
-                let recording = self.capture.start(id)?;
+                let live = settings.live_paste.unwrap_or_default();
+                let recording = if live.enabled {
+                    self.capture.start_live(id, live)?
+                } else {
+                    self.capture.start(id)?
+                };
+                self.live = live.enabled.then(|| Live::new(id));
                 self.active = Some(Active {
                     id,
                     recording,
@@ -124,24 +159,32 @@ impl<C: AudioCapture, T> Dictation<C, T> {
             State::Recording(_) => {
                 let active = self.active.take().ok_or("Missing recording owner")?;
                 self.state = State::Idle;
+                if let Some(live) = &mut self.live {
+                    let (audio, chunks) = self.capture.finish_live(active.recording)?;
+                    live.ended = Some((audio, active.settings, active.target));
+                    self.state = State::Draining(active.id);
+                    return live.enqueue(chunks).map(|()| None);
+                }
                 let audio = self.capture.finish(active.recording)?;
                 self.state = State::Transcribing(active.id);
                 Ok(Some(Submission {
                     session: active.id,
+                    chunk: None,
                     audio,
                     settings: active.settings,
                     target: active.target,
                 }))
             }
-            State::Transcribing(_) => Ok(None),
+            State::Transcribing(_) | State::Draining(_) => Ok(None),
         }
     }
 
     pub fn cancel(&mut self, id: SessionId) -> Result<(), String> {
-        if self.state != State::Recording(id) {
+        if self.state != State::Recording(id) && self.live_session() != Some(id) {
             return Ok(());
         }
         self.state = State::Idle;
+        self.live = None;
         if let Some(active) = self.active.take() {
             self.capture.discard(active.recording)?;
         }
@@ -151,6 +194,9 @@ impl<C: AudioCapture, T> Dictation<C, T> {
     // Only a matching completion permits paste. A stale response cannot finish a
     // newer session; the adapter must check this before clipboard mutation.
     pub fn complete(&mut self, id: SessionId) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
         if self.state != State::Transcribing(id) {
             return false;
         }
@@ -166,6 +212,48 @@ impl<C: AudioCapture, T> Dictation<C, T> {
         shortcut: PasteShortcut,
         paste: &mut impl Paste<T>,
     ) -> Result<bool, String> {
+        self.deliver_result(id, None, text, target, shortcut, paste)
+    }
+
+    pub fn deliver_result(
+        &mut self,
+        id: SessionId,
+        chunk: Option<voicepaste_core::ChunkId>,
+        text: &str,
+        target: T,
+        shortcut: PasteShortcut,
+        paste: &mut impl Paste<T>,
+    ) -> Result<bool, String> {
+        if let Some(live) = &mut self.live {
+            if live.id != id || chunk.is_none() || live.in_flight.map(|pending| pending.id) != chunk
+            {
+                return Ok(false);
+            }
+            let pending = live.in_flight.take().ok_or("Missing live decode")?;
+            let text = text.trim();
+            if matches!(pending.kind, live::DecodeKind::Preview { .. }) {
+                live.preview(text);
+                return Ok(true);
+            }
+            live.tentative.clear();
+            live.single_text = None;
+            if text.is_empty() {
+                return Ok(true);
+            }
+            let joined = if live.pasted
+                && !text.starts_with(['.', ',', '!', '?', ';', ':', ')', ']', '}'])
+            {
+                format!(" {text}")
+            } else {
+                text.to_owned()
+            };
+            paste.paste(&joined, target, shortcut)?;
+            live.pasted = true;
+            return Ok(true);
+        }
+        if chunk.is_some() {
+            return Ok(false);
+        }
         if !self.complete(id) {
             return Ok(false);
         }
@@ -178,6 +266,7 @@ impl<C: AudioCapture, T> Dictation<C, T> {
 
     pub fn shutdown(&mut self) -> Result<(), String> {
         self.state = State::Idle;
+        self.live = None;
         if let Some(active) = self.active.take() {
             self.capture.discard(active.recording)?;
         }
@@ -189,6 +278,15 @@ impl<C: AudioCapture, T> Dictation<C, T> {
 mod tests {
     use super::*;
     use std::{cell::RefCell, rc::Rc};
+
+    fn once_after_stop_settings() -> Settings {
+        let mut settings = Settings::initial().unwrap();
+        settings.live_paste = Some(voicepaste_core::settings::LivePasteSettings {
+            enabled: false,
+            ..Default::default()
+        });
+        settings
+    }
 
     // Intentionally neither Copy, Clone nor Default, and not an OS identifier.
     struct Target {
@@ -215,7 +313,7 @@ mod tests {
             model.name = "exclusive-model".into();
             settings.validate_with_models(&[model])
         }
-        let mut settings = Settings::initial().unwrap();
+        let mut settings = once_after_stop_settings();
         settings.model = "exclusive-model".into();
         let mut app = Dictation::new(Capture, validate);
         app.toggle(Duration::ZERO, &settings, ()).unwrap();
@@ -233,7 +331,7 @@ mod tests {
             name,
             released: released.clone(),
         };
-        let settings = Settings::initial().unwrap();
+        let settings = once_after_stop_settings();
         let mut app = Dictation::new(Capture, Settings::validate);
         let mut paste = TargetPaste(Vec::new());
         app.toggle(Duration::ZERO, &settings, target("start"))
@@ -281,7 +379,7 @@ mod tests {
             name,
             released: released.clone(),
         };
-        let settings = Settings::initial().unwrap();
+        let settings = once_after_stop_settings();
         let mut app = Dictation::new(Capture, Settings::validate);
         app.toggle(Duration::ZERO, &settings, target("cancel"))
             .unwrap();
@@ -308,7 +406,7 @@ mod tests {
     #[test]
     fn stale_and_empty_results_never_mutate_clipboard() {
         let mut app = Dictation::new(Capture, Settings::validate);
-        let settings = Settings::initial().unwrap();
+        let settings = once_after_stop_settings();
         let mut paste = Clipboard {
             calls: 0,
             fail: false,
@@ -345,7 +443,7 @@ mod tests {
     #[test]
     fn failed_paste_recovers_without_repeating_injection() {
         let mut app = Dictation::new(Capture, Settings::validate);
-        let settings = Settings::initial().unwrap();
+        let settings = once_after_stop_settings();
         let mut paste = Clipboard {
             calls: 0,
             fail: true,
@@ -399,7 +497,7 @@ mod tests {
     #[test]
     fn debounce_snapshot_busy_and_stale_completion() {
         let mut app = Dictation::new(Capture, Settings::validate);
-        let settings = Settings::initial().unwrap();
+        let settings = once_after_stop_settings();
         app.toggle(Duration::ZERO, &settings, 42).unwrap();
         app.toggle(Duration::from_millis(299), &settings, 43)
             .unwrap();
@@ -423,7 +521,7 @@ mod tests {
     #[test]
     fn cancel_is_recording_and_session_specific() {
         let mut app = Dictation::new(Capture, Settings::validate);
-        let settings = Settings::initial().unwrap();
+        let settings = once_after_stop_settings();
         app.toggle(Duration::ZERO, &settings, 0).unwrap();
         app.cancel(SessionId(9)).unwrap();
         assert_eq!(app.state(), State::Recording(SessionId(1)));

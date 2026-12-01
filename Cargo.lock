@@ -8039,6 +8039,8 @@ dependencies = [
  "ort",
  "ort-sys",
  "rustfft",
+ "serde_json",
+ "tempfile",
  "tokenizers",
  "voicepaste-core",
  "voicepaste-protocol",

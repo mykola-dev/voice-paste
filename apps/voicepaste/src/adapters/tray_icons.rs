@@ -21,7 +21,7 @@ impl From<State> for Lips {
     fn from(state: State) -> Self {
         match state {
             State::Idle => Self::Bitten,
-            State::Recording(_) | State::Transcribing(_) => Self::Open,
+            State::Recording(_) | State::Transcribing(_) | State::Draining(_) => Self::Open,
         }
     }
 }

@@ -11,7 +11,11 @@ DLLs/license text; Python extensions and package dependencies are not installed.
 - CT2 **4.7.1** and Intel OpenMP: pinned official CTranslate2 Windows wheel.
 - CT2 headers/license: source revision `226c95d94e660c48b11c62e108886b7ef76d589d`.
 - cuBLAS **12.9.1.4**: NVIDIA redistributable archive.
-- ONNX Runtime **1.25.1**: official stable Windows x64 archive.
+- ONNX Runtime GPU **1.25.1**: pinned official Windows wheel, extracted as native
+  DLLs only; CUDA/shared providers ship beside the core runtime.
+- Parakeet CUDA dependencies: NVIDIA redistributable cuDNN **9.10.2.21**,
+  CUDA runtime **12.9.79**, cuFFT **11.4.1.4**, NVRTC **12.9.86** (including
+  its builtins DLL). No toolkit/SDK or Python package is installed.
 - Intel license text: official MKL **2025.3.0** archive (no MKL DLLs ship).
 - Silero v6 ONNX: existing pinned faster-whisper asset, not a speech-model download.
 - VC++ Runtime: x64 `Microsoft.VC143.CRT` from the selected Visual Studio install;
@@ -41,7 +45,8 @@ a security boundary against a writer who can alter both files and inventory.
 The lock file owns `runtimeFiles` and `hostFiles`; do not maintain another DLL list.
 The host's VC++ DLL sits next to `VoicePaste.exe`, not just in `runtime/`.
 The worker/runtime files live together in `runtime/`. Validated CT2 uses cuBLAS,
-not cuDNN. `msvcp140_1.dll` is required by ONNX Runtime.
+not cuDNN; Parakeet's ONNX CUDA provider requires the packaged cuDNN components.
+`msvcp140_1.dll` is required by ONNX Runtime.
 
 Packaging checks each EXE/DLL import against adjacent packaged files or an explicit
 Windows OS/driver allowlist. Arbitrary DLLs installed on the builder are not
@@ -53,7 +58,10 @@ User data is never sourced from `build/release/` or included in the ZIP.
 ## Acceptance boundaries
 
 Windows system libraries and the NVIDIA display driver are OS/hardware prerequisites,
-not redistributable application payload. CPU/auto/CUDA behavior remains unchanged.
+not redistributable application payload. Whisper CPU/auto/CUDA behavior remains
+unchanged. Parakeet adds CPU INT8 and CUDA FP32, with GPU-first Auto and explicit
+CPU fallback reporting. Before Ready on CUDA, a silence warm-up checks executed
+neural kernels in an owned temporary profile, then closes/removes the profile.
 The ZIP excludes speech models; the existing first-run model provisioning remains.
 
 Hashes, notice coverage and valid signatures do **not** establish legal approval.
@@ -70,6 +78,11 @@ change to the running installation. This is startup/session evidence, not actual
 transcription, clean-machine or driver qualification. Stable ORT/new CRT still need
 real inference qualification before claiming parity with the previous runtime.
 Reproducible CT2 CUDA source builds are not implemented by this packaging task.
+
+Parakeet qualification (2026-12-01): native CPU and RTX 4070 Ti CUDA inference
+were exercised with synthetic English speech, including a 66.28-second input
+decoded in bounded chunks. This does not establish Ukrainian quality, live-paste
+behavior, clean-machine acceptance or the macOS backend.
 
 Build-tool regressions: `cargo test --locked --package xtask` (no network/GPU/models).
 Full Windows checks: `cargo xtask check --release`.

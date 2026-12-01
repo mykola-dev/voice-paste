@@ -13,10 +13,7 @@ pub struct Pipeline {
     vad: PathBuf,
     pub model_loading_us: u64,
 }
-pub struct Transcribed {
-    pub text: String,
-    pub measurement: voicepaste_core::statistics::Measurement,
-}
+use crate::Transcribed;
 impl Pipeline {
     pub fn open(model: &Path, _: &Path, options: TranscriptionOptions) -> Result<Self, String> {
         if !(1..=10).contains(&options.beam_size) {

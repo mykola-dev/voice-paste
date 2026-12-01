@@ -12,6 +12,7 @@ unsafe extern "C" {
 }
 
 /// Borrowed process snapshot, confined to the adapter; no native handle in core.
+#[derive(Clone)]
 pub struct FocusTarget {
     pid: i32,
 }

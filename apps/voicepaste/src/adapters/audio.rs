@@ -8,14 +8,19 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     thread::{self, JoinHandle},
     time::Instant,
 };
 use voicepaste_application::AudioCapture;
 use voicepaste_core::SessionId;
+use voicepaste_core::phrases::LiveChunk;
 use voicepaste_core::waveform::Measurement;
+mod live;
+#[cfg(all(test, target_os = "windows"))]
+mod live_tests;
+use live::ChunkWriter;
 
 const BLOCK: usize = 1024;
 const QUEUE_BLOCKS: usize = 128;
@@ -34,6 +39,15 @@ pub struct AudioFile {
     pub path: PathBuf,
 }
 impl AudioFile {
+    fn finish_write(self, result: Result<(), hound::Error>) -> Result<Self, String> {
+        if let Err(error) = result {
+            return Err(format!(
+                "Cannot finalize the recording: {error}\nPartial audio data retained for recovery:\n{}",
+                self.retain().display()
+            ));
+        }
+        Ok(self)
+    }
     pub fn remove(self) -> Result<(), String> {
         fs::remove_file(&self.path).map_err(|e| format!("Cannot remove recording: {e}"))
     }
@@ -54,6 +68,8 @@ pub struct Recording {
     stream: Option<cpal::Stream>,
     writer: Option<JoinHandle<Result<WrittenAudio, String>>>,
     failure: Arc<AtomicU8>,
+    chunks: Option<Receiver<LiveChunk<AudioFile>>>,
+    pause_cuts: Option<Arc<AtomicBool>>,
 }
 
 struct WrittenAudio {
@@ -120,10 +136,12 @@ impl Microphone {
     }
 }
 
-impl AudioCapture for Microphone {
-    type Recording = Recording;
-    type Audio = AudioFile;
-    fn start(&mut self, session: SessionId) -> Result<Recording, String> {
+impl Microphone {
+    fn start_config(
+        &mut self,
+        session: SessionId,
+        live: Option<voicepaste_core::settings::LivePasteSettings>,
+    ) -> Result<Recording, String> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("No default microphone")?;
@@ -142,11 +160,20 @@ impl AudioCapture for Microphone {
         let (sender, receiver) = bounded(QUEUE_BLOCKS);
         let failure = Arc::new(AtomicU8::new(CAPTURING));
         let writer_failure = failure.clone();
+        let (chunk_writer, chunks) = match live {
+            Some(settings) => {
+                let (writer, receiver) =
+                    ChunkWriter::new(self.temp.clone(), session, settings, failure.clone())?;
+                (Some(writer), Some(receiver))
+            }
+            None => (None, None),
+        };
         let rate = config.sample_rate.0;
+        let pause_cuts = chunk_writer.as_ref().map(ChunkWriter::pause_cut_control);
         let writer = thread::Builder::new()
             .name("audio-writer".into())
             .spawn(move || {
-                let result = write_audio(file, owned, receiver, rate);
+                let result = write_audio_with_chunks(file, owned, receiver, rate, chunk_writer);
                 if !matches!(&result, Ok(written) if written.error.is_none()) {
                     mark_failure(&writer_failure, WRITER_FAILED);
                 }
@@ -157,6 +184,8 @@ impl AudioCapture for Microphone {
             stream: None,
             writer: Some(writer),
             failure: failure.clone(),
+            chunks,
+            pause_cuts,
         };
         let meter = Meter {
             sender: self.meter.clone(),
@@ -189,6 +218,44 @@ impl AudioCapture for Microphone {
             .play()
             .map_err(|e| e.to_string())?;
         Ok(recording)
+    }
+}
+impl AudioCapture for Microphone {
+    type Recording = Recording;
+    type Audio = AudioFile;
+    fn start(&mut self, session: SessionId) -> Result<Recording, String> {
+        self.start_config(session, None)
+    }
+    fn start_live(
+        &mut self,
+        session: SessionId,
+        settings: voicepaste_core::settings::LivePasteSettings,
+    ) -> Result<Recording, String> {
+        self.start_config(session, Some(settings))
+    }
+    fn next_chunk(
+        &mut self,
+        recording: &mut Recording,
+    ) -> Option<Result<LiveChunk<AudioFile>, String>> {
+        recording.chunks.as_ref()?.try_recv().ok().map(Ok)
+    }
+    fn lengthen_live_phrases(&mut self, recording: &mut Recording) -> Result<(), String> {
+        recording
+            .pause_cuts
+            .as_ref()
+            .ok_or("Missing live phrase control")?
+            .store(false, Ordering::Release);
+        Ok(())
+    }
+    fn finish_live(
+        &mut self,
+        mut recording: Recording,
+    ) -> Result<(AudioFile, Vec<LiveChunk<AudioFile>>), String> {
+        let receiver = recording.chunks.take().ok_or("Missing live phrase queue")?;
+        let mut chunks: Vec<_> = receiver.try_iter().collect();
+        let audio = recording.finish()?;
+        chunks.extend(receiver.try_iter());
+        Ok((audio, chunks))
     }
     fn finish(&mut self, recording: Recording) -> Result<AudioFile, String> {
         recording.finish()
@@ -394,11 +461,21 @@ fn pcm16(value: f32) -> i16 {
         .clamp(-32768.0, 32767.0) as i16
 }
 
+#[cfg(test)]
 fn write_audio(
     file: File,
     audio: AudioFile,
     receiver: Receiver<Block>,
     rate: u32,
+) -> Result<WrittenAudio, String> {
+    write_audio_with_chunks(file, audio, receiver, rate, None)
+}
+fn write_audio_with_chunks(
+    file: File,
+    audio: AudioFile,
+    receiver: Receiver<Block>,
+    rate: u32,
+    mut chunks: Option<ChunkWriter>,
 ) -> Result<WrittenAudio, String> {
     let spec = hound::WavSpec {
         channels: 1,
@@ -412,17 +489,27 @@ fn write_audio(
     let result = (|| {
         for block in receiver {
             converter.push(&block.samples[..block.len], |sample| {
+                if let Some(chunks) = &mut chunks {
+                    chunks.push(sample);
+                }
                 writer.write_sample(sample).map_err(|e| e.to_string())
             })?;
         }
-        converter.finish(|sample| writer.write_sample(sample).map_err(|e| e.to_string()))
+        converter.finish(|sample| {
+            if let Some(chunks) = &mut chunks {
+                chunks.push(sample);
+            }
+            writer.write_sample(sample).map_err(|e| e.to_string())
+        })
     })();
     let samples = writer.duration();
-    writer.finalize().map_err(|e| e.to_string())?;
+    let audio = audio.finish_write(writer.finalize())?;
     Ok(WrittenAudio {
         audio,
         samples,
-        error: result.err(),
+        error: result
+            .err()
+            .or_else(|| chunks.as_mut().and_then(ChunkWriter::finish)),
     })
 }
 
@@ -470,6 +557,8 @@ mod tests {
                     write_audio(file, audio, receiver, 48000)
                 })),
                 failure: Arc::new(AtomicU8::new(QUEUE_FULL)),
+                chunks: None,
+                pause_cuts: None,
             };
             if cancel {
                 let (meter, _) = bounded(1);

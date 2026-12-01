@@ -277,6 +277,8 @@ struct SettingsView {
     beam: Entity<SliderState>,
     transparency: Entity<SliderState>,
     amplification: Entity<SliderState>,
+    live_pause: Entity<SliderState>,
+    silence_threshold: Entity<SliderState>,
     prompt: Entity<TextareaState>,
     color: Entity<InputState>,
     picker: Entity<ColorPickerState>,
@@ -409,6 +411,21 @@ impl SettingsView {
         let prompt = cx.new(|cx| {
             TextareaState::new(window, cx).default_value(draft.custom_initial_prompt.clone())
         });
+        let live = draft.live_paste.unwrap_or_default();
+        let live_pause = cx.new(|_| {
+            SliderState::new()
+                .max(2000.)
+                .min(200.)
+                .step(100.)
+                .default_value(live.pause_ms as f32)
+        });
+        let silence_threshold = cx.new(|_| {
+            SliderState::new()
+                .min(-70.)
+                .max(-15.)
+                .step(1.)
+                .default_value(live.silence_dbfs as f32)
+        });
         let color =
             cx.new(|cx| InputState::new(window, cx).default_value(draft.indicator_color.clone()));
         // The incoming settings were validated by storage. The text field remains
@@ -458,6 +475,8 @@ impl SettingsView {
         subscriptions.push(cx.observe(&beam, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&transparency, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&amplification, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&live_pause, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&silence_threshold, |_, _, cx| cx.notify()));
         let prompt_height = px(draft.initial_prompt_height.unwrap_or(140.) as f32);
         let status_model = draft.model.clone();
         Self {
@@ -470,6 +489,8 @@ impl SettingsView {
             beam,
             transparency,
             amplification,
+            live_pause,
+            silence_threshold,
             prompt,
             color,
             picker,
@@ -564,6 +585,12 @@ impl SettingsView {
             _ => Language::Bilingual,
         };
         draft.beam_size = self.beam.read(cx).value().start() as u8;
+        let mut live = draft.live_paste.unwrap_or_default();
+        live.pause_ms = self.live_pause.read(cx).value().start() as u16;
+        live.silence_dbfs = self.silence_threshold.read(cx).value().start() as i16;
+        if draft.live_paste.is_some() || live != Default::default() {
+            draft.live_paste = Some(live);
+        }
         draft.custom_initial_prompt = self.prompt.read(cx).value().to_string();
         draft.indicator_color = self.color.read(cx).value().to_string();
         let amplification = self.amplification.read(cx).value().start().round() as u8;
@@ -659,6 +686,22 @@ impl Render for PromptResize {
 }
 
 fn model_size_label(selected: &str) -> String {
+    if selected == voicepaste_core::models::PARAKEET_ID {
+        return match voicepaste_core::models::find_for(selected, PLATFORM) {
+            Ok(model) => format!(
+                "Model size: {:.2} GiB",
+                model
+                    .files
+                    .iter()
+                    .filter(|file| file.path.starts_with("encoder-")
+                        || file.path.starts_with("decoder_joint-"))
+                    .map(|file| file.bytes)
+                    .sum::<u64>() as f64
+                    / 1073741824.
+            ),
+            Err(_) => "Model size: unavailable".into(),
+        };
+    }
     match voicepaste_core::models::find_for(selected, PLATFORM)
         .ok()
         .and_then(|model| {
@@ -728,6 +771,13 @@ impl SettingsView {
             language,
             device
         );
+        if filter.model == voicepaste_core::models::PARAKEET_ID {
+            report = format!(
+                "Parakeet TDT v3 · Greedy · VAD {} · Auto language · {}",
+                if filter.vad { "On" } else { "Off" },
+                device
+            );
+        }
         match &self.statistics_result {
             Some((received, result)) if received == &filter => match result {
                 Ok(rows) if rows.is_empty() => {
@@ -780,6 +830,10 @@ fn phase_time(average_ms: Option<f64>) -> String {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model_size = model_size_label(&self.status_model);
+        let parakeet = self.model.read(cx).selected_value().is_some_and(|label| {
+            voicepaste_core::models::id_from_display_for(label, PLATFORM)
+                == voicepaste_core::models::PARAKEET_ID
+        });
         let statistics_report = self.statistics_report(cx);
         let sidebar_width = if window.viewport_size().width < px(700.) {
             px(144.)
@@ -855,12 +909,12 @@ impl Render for SettingsView {
                             .gap_2()
                             .child(Select::new(&self.device).w_full().disabled(self.busy))
                             .child(hint(
-                                match PLATFORM.devices().get(device).map(|(_, value)| value) {
+                                if parakeet { "Auto prefers GPU; falls back to CPU if unavailable." } else { match PLATFORM.devices().get(device).map(|(_, value)| value) {
                                     Some(Device::CudaAuto) => "Prefer CUDA FP16; report CPU INT8 fallback.",
                                     Some(Device::CudaOnly) => "Requires NVIDIA CUDA; no CPU fallback.",
                                     Some(Device::MetalOnly) => "Requires Apple Metal; CPU fallback is forbidden.",
                                     _ => PROFILE.cpu_hint,
-                                },
+                                } },
                                 cx,
                             )),
                         narrow,
@@ -872,14 +926,14 @@ impl Render for SettingsView {
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .child(Select::new(&self.language).w_full().disabled(self.busy))
+                            .child(Select::new(&self.language).w_full().disabled(self.busy || parakeet))
                             .child(hint(
-                                match language {
+                                if parakeet { "Parakeet detects language automatically; the saved Whisper language setting is retained." } else { match language {
                                     0 => "Detect the spoken language automatically.",
                                     1 => "Force English transcription.",
                                     2 => "Force Ukrainian spelling and token suppression.",
                                     _ => "Detect English/Ukrainian; retry Russian as Ukrainian.",
-                                },
+                                } },
                                 cx,
                             )),
                         narrow,
@@ -899,7 +953,7 @@ impl Render for SettingsView {
                                     .child(
                                         Slider::new(&self.beam)
                                             .accessibility_label("Beam size")
-                                            .disabled(self.busy)
+                                            .disabled(self.busy || parakeet)
                                             .flex_1(),
                                     )
                                     .child(beam.to_string()),
@@ -920,6 +974,38 @@ impl Render for SettingsView {
                 ],
                     )
                     .into_any_element(),
+                    div()
+                        .border_y_1()
+                        .border_color(cx.theme().border)
+                        .child(settings_group({
+                            let live = self.draft.live_paste.unwrap_or_default().enabled;
+                            let mut children = vec![
+                                Checkbox::new("live-paste")
+                                    .label("Live transcription")
+                                    .checked(live)
+                                    .disabled(self.busy)
+                                    .on_change(cx.listener(|this, value, _, cx| {
+                                        this.draft.live_paste.get_or_insert_default().enabled = *value;
+                                        cx.notify();
+                                    }))
+                                    .into_any_element(),
+                                hint("Paste finalized blocks while recording. Escape cancels pending text.", cx)
+                                    .into_any_element(),
+                            ];
+                            // Pause segmentation only exists in live mode; hide it instead of disabling.
+                            if live {
+                                children.push(row("Phrase pause", div().flex().flex_col().gap_2()
+                                    .child(Slider::new(&self.live_pause).accessibility_label("Phrase pause in milliseconds")
+                                        .disabled(self.busy).w_full())
+                                    .child(hint(format!("{:.0} ms", self.live_pause.read(cx).value().start()), cx)), narrow).into_any_element());
+                                children.push(row("Silence threshold", div().flex().flex_col().gap_2()
+                                    .child(Slider::new(&self.silence_threshold).accessibility_label("Silence threshold in dBFS")
+                                        .disabled(self.busy).w_full())
+                                    .child(hint(format!("{:.0} dBFS · Lower for quiet speech; higher for noise.", self.silence_threshold.read(cx).value().start()), cx)), narrow).into_any_element());
+                            }
+                            children
+                        }))
+                        .into_any_element(),
                     settings_group(
                         vec![
                             div().child("Custom initial prompt").into_any_element(),
@@ -935,7 +1021,7 @@ impl Render for SettingsView {
                                 .child(
                                     Textarea::new(&self.prompt)
                                         .aria_label("Custom initial prompt")
-                                        .disabled(self.busy)
+                                        .disabled(self.busy || parakeet)
                                         .h(self.prompt_height)
                                         .w_full(),
                                 )

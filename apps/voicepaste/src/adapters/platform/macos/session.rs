@@ -166,7 +166,10 @@ impl SessionHost {
     ) {
         self.host.capture_status(
             projection.state,
-            matches!(projection.state, State::Transcribing(_)) || permission_pending,
+            matches!(
+                projection.state,
+                State::Transcribing(_) | State::Draining(_)
+            ) || permission_pending,
             projection.state != State::Idle || projection.preparing,
             message,
         );

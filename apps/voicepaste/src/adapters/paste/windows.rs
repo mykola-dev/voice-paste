@@ -9,8 +9,8 @@ use windows_sys::Win32::{
 /// Moves from input callback to recording to pending transcription to paste.
 /// This does not keep the foreign window alive. Windows validates the handle at
 /// restore time; failure intentionally leaves current focus as the paste target.
-/// No Clone/Copy: application code transfers the snapshot, never inspects it.
-#[derive(Default)]
+/// Cloning copies a borrowed snapshot for ordered live phrases; it never owns HWND.
+#[derive(Default, Clone)]
 pub struct FocusTarget {
     // Integer representation is confined to this adapter so the snapshot can
     // cross the host's command channel. It grants no right to dereference HWND.

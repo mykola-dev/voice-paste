@@ -40,6 +40,26 @@ and pasted into the active app. Pause as long as you need: you decide when to st
 Press <kbd>Esc</kbd> during recording to discard it without pasting.
 Open **Settings** from the tray to change the hotkey, model, language or appearance.
 
+On Windows, **Parakeet TDT v3** is also available under Transcription → Model.
+It runs locally on CPU (INT8) or NVIDIA CUDA (FP32); Auto prefers CUDA and reports
+CPU fallback when GPU initialization fails. CUDA-only never switches to CPU.
+It detects language automatically and downloads about 3.0 GiB of verified CPU/GPU
+model files when selected and saved. Whisper beam size and
+initial prompts are preserved but inactive for Parakeet.
+
+**Live transcription** in Transcription is enabled by default. Phrases appear
+in the recording indicator as a preview; finalized blocks are pasted once.
+Finalization happens after about 20 seconds, before a block would exceed 30 seconds,
+or on Stop. Multiple phrases are decoded together for context; a single completed
+phrase is reused. Its checkbox enables or disables **Phrase pause**
+(default 600 ms) and **Silence threshold** (default -40 dBFS). Lower the threshold
+for quieter speech; raise it if background noise prevents pauses. This audio-level
+detector is separate from the model's optional Silero VAD. Stop finishes pending
+blocks; Escape cancels pending text, including while finishing. Already inserted
+text stays. Each paste restores the original target; switching windows does not
+stop recording. Turn the option off to paste once after Stop; an explicitly
+saved choice stays in effect.
+
 See [Changelog](CHANGELOG.md) for release notes.
 
 **Requirements:** Windows x64. The default GPU mode needs a compatible NVIDIA GPU

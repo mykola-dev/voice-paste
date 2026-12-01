@@ -39,6 +39,14 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// Intentional live cancellation owns the complete original in the capture
+    /// session. Stop native readers before deleting disposable phrase files.
+    pub fn cancel_live(&mut self) {
+        drop(self.process.take());
+        self.pending = None;
+        self.recovery = None;
+        self.release();
+    }
     pub fn new(storage: Arc<Storage>) -> Self {
         Self {
             storage,
@@ -205,6 +213,7 @@ impl Worker {
         drop(output);
         self.submit(Submission {
             session: SessionId(1),
+            chunk: None,
             audio: owned,
             settings: settings.clone(),
             target: FocusTarget::current(),
@@ -354,7 +363,12 @@ impl Worker {
                 {
                     return Some(self.failed("Mismatched native worker result".into()));
                 }
-                if text.trim().is_empty() {
+                if text.trim().is_empty()
+                    && !self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|(_, submission)| submission.chunk.is_some())
+                {
                     return Some(self.failed("No speech detected".into()));
                 }
                 let (_, submission) = self.pending.take()?;
@@ -381,6 +395,7 @@ impl Worker {
                 };
                 Some(TranscriptionEvent::Completed {
                     session,
+                    chunk: submission.chunk,
                     text,
                     target: submission.target,
                     shortcut: submission.settings.paste_shortcut,
@@ -533,6 +548,7 @@ mod tests {
                 RequestId(11),
                 Submission {
                     session: SessionId(3),
+                    chunk: None,
                     audio: AudioFile { path: path.clone() },
                     settings: self.worker.storage.settings.clone(),
                     target: FocusTarget::current(),
@@ -581,6 +597,55 @@ mod tests {
     }
 
     #[test]
+    fn live_empty_result_keeps_its_chunk_identity_and_cancel_deletes_disposable_audio() {
+        let mut fixture = Fixture::new();
+        fixture.pending();
+        let (_, submission) = fixture.worker.pending.as_mut().unwrap();
+        submission.settings.live_paste = Some(voicepaste_core::settings::LivePasteSettings {
+            enabled: true,
+            ..Default::default()
+        });
+        submission.chunk = Some(voicepaste_core::ChunkId(4));
+        let mut response = result(7, 11, 3);
+        if let Response::Result { text, .. } = &mut response {
+            text.clear();
+        }
+        assert!(
+            matches!(fixture.worker.receive(response), Some(TranscriptionEvent::Completed { chunk: Some(voicepaste_core::ChunkId(4)), text, statistics: None, .. }) if text.is_empty())
+        );
+        let audio = fixture.pending();
+        fixture.worker.cancel_live();
+        assert!(!audio.exists());
+        assert!(fixture.worker.pending.is_none());
+        assert!(fixture.worker.take_recovery().is_none());
+    }
+
+    #[test]
+    fn file_transcription_still_rejects_empty_text_when_live_settings_are_enabled() {
+        let mut fixture = Fixture::new();
+        fixture.pending();
+        fixture
+            .worker
+            .pending
+            .as_mut()
+            .unwrap()
+            .1
+            .settings
+            .live_paste = Some(voicepaste_core::settings::LivePasteSettings {
+            enabled: true,
+            ..Default::default()
+        });
+        let mut response = result(7, 11, 3);
+        if let Response::Result { text, .. } = &mut response {
+            text.clear();
+        }
+        assert!(matches!(
+            fixture.worker.receive(response),
+            Some(TranscriptionEvent::Failed { .. })
+        ));
+    }
+
+    #[test]
     fn rejected_submission_retains_its_audio_and_reports_its_path() {
         let mut fixture = Fixture::new();
         let pending = fixture.pending();
@@ -588,6 +653,7 @@ mod tests {
         fs::write(&path, b"recording").unwrap();
         let submission = Submission {
             session: SessionId(4),
+            chunk: None,
             audio: AudioFile { path: path.clone() },
             settings: fixture.worker.storage.settings.clone(),
             target: FocusTarget::current(),

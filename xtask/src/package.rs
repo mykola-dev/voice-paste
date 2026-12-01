@@ -442,6 +442,10 @@ pub fn package(
         ),
         ("apps/voicepaste/assets/README.md", "notices/ui/README.md"),
         (
+            "apps/stt-worker/THIRD_PARTY_NOTICES.md",
+            "notices/source/THIRD_PARTY_NOTICES.md",
+        ),
+        (
             "apps/voicepaste/assets/tray/README.md",
             "notices/ui/Tray-Artwork-Provenance.md",
         ),

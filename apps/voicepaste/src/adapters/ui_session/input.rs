@@ -43,7 +43,7 @@ impl<T> RecordingInput<T> {
             }
             return Ok(None); // Cancellation wins over all toggles in this batch.
         }
-        if matches!(state, State::Transcribing(_)) {
+        if matches!(state, State::Transcribing(_) | State::Draining(_)) {
             self.permission_target.take();
             return Ok(None);
         }

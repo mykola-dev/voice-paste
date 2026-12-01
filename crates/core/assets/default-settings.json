@@ -6,6 +6,11 @@
   "device": "cudaOnly",
   "languageMode": "ua",
   "enableVad": true,
+  "livePaste": {
+    "enabled": true,
+    "pauseMs": 600,
+    "silenceDbfs": -40
+  },
   "keepInMemory": true,
   "indicatorColor": "#E9563D",
   "waveformAmplification": 10,
