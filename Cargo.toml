@@ -9,7 +9,7 @@ accesskit_macos = { path = "crates/accesskit_macos_patched" }
 
 [workspace.package]
 edition = "2024"
-version = "2.0.1"
+version = "2.1.0"
 publish = false
 
 [workspace.dependencies]

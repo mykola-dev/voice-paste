@@ -2,11 +2,17 @@
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-01
+
+### Features
+
+- Add live transcription that pastes context-preserving text blocks while you are still dictating, with adjustable pause and silence threshold and Escape to cancel pending text; enabled by default.
+- Add Parakeet TDT v3 for fast local multilingual dictation on Windows, with GPU-first CUDA, CUDA-only and CPU modes and verified downloads.
+
 ### Fixes
 
-- Keep recoverable audio when microphone capture is interrupted and show why recording stopped and where the partial WAV was saved.
+- Preserve recoverable audio when capture is interrupted or finalization fails, and show why recording stopped and where the audio was saved.
 - In CUDA Auto, detect stalled GPU transcription sooner and retry the same recording once on CPU INT8 after a memory error, worker exit, or timeout.
-- Fixed build tooling rejecting macOS temporary paths through the system `/var` symlink while retaining checks against links inside artifacts.
 
 ## [2.0.1] - 2026-11-02
 
