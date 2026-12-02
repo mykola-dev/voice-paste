@@ -14,6 +14,24 @@ use voicepaste_core::{
 /// adapter-provided borrowed snapshots, while regular delivery transfers ownership.
 pub trait Paste<T> {
     fn paste(&mut self, text: &str, target: T, shortcut: PasteShortcut) -> Result<(), String>;
+
+    /// Deferred means no paste keystroke was posted and retrying is safe.
+    /// Posted acknowledges dispatch only, not acceptance by an arbitrary editor.
+    /// An error may be ambiguous and must not be retried automatically.
+    fn paste_live(
+        &mut self,
+        text: &str,
+        target: T,
+        shortcut: PasteShortcut,
+    ) -> Result<LivePaste, String> {
+        self.paste(text, target, shortcut)
+            .map(|()| LivePaste::Posted)
+    }
+}
+
+pub enum LivePaste {
+    Posted,
+    Deferred(String),
 }
 
 pub enum TranscriptionEvent<T> {
@@ -146,7 +164,7 @@ impl<C: AudioCapture, T> Dictation<C, T> {
                 } else {
                     self.capture.start(id)?
                 };
-                self.live = live.enabled.then(|| Live::new(id));
+                self.live = live.enabled.then(|| Live::new(id, live.paste_on_stop));
                 self.active = Some(Active {
                     id,
                     recording,
@@ -237,18 +255,10 @@ impl<C: AudioCapture, T> Dictation<C, T> {
             }
             live.tentative.clear();
             live.single_text = None;
-            if text.is_empty() {
-                return Ok(true);
+            live.append_text(text)?;
+            if !text.is_empty() && !live.paste_on_stop {
+                live.try_paste(target, shortcut, paste)?;
             }
-            let joined = if live.pasted
-                && !text.starts_with(['.', ',', '!', '?', ';', ':', ')', ']', '}'])
-            {
-                format!(" {text}")
-            } else {
-                text.to_owned()
-            };
-            paste.paste(&joined, target, shortcut)?;
-            live.pasted = true;
             return Ok(true);
         }
         if chunk.is_some() {

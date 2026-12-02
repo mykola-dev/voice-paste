@@ -31,7 +31,7 @@ pub(crate) fn prepare_artifact(
         return Ok(());
     }
     if !allow_network {
-        return Err("The selected model needs to be downloaded. Start recording to retry.".into());
+        return Err("A required model or runtime artifact needs to be downloaded. Start recording to retry.".into());
     }
     check_cancel(cancel)?;
     match fs::symlink_metadata(partial) {
@@ -125,7 +125,7 @@ pub(crate) fn publish(
 /// Streaming transports report cumulative bytes; external transports expose the
 /// current staging file. This is a transport policy, not a platform decision.
 enum Measurement {
-    Cumulative { bytes: AtomicU64, total: u64 },
+    Cumulative { bytes: AtomicU64, total: AtomicU64 },
     StagingFile(Mutex<Option<(PathBuf, u64, u64)>>),
 }
 
@@ -148,7 +148,7 @@ impl Progress {
             indeterminate: AtomicBool::new(false),
             measurement: Measurement::Cumulative {
                 bytes: AtomicU64::new(0),
-                total,
+                total: AtomicU64::new(total),
             },
         }
     }
@@ -183,7 +183,19 @@ impl Progress {
     #[allow(dead_code, reason = "Used by the streaming transport")]
     pub fn complete(&self) {
         if let Measurement::Cumulative { total, .. } = &self.measurement {
-            self.bytes(*total);
+            self.bytes(total.load(Ordering::Relaxed));
+        }
+    }
+
+    /// One preparation can contain runtime and model phases with different totals.
+    #[allow(
+        dead_code,
+        reason = "Streaming provisioning phases are used on Windows"
+    )]
+    pub fn phase(&self, total_bytes: u64) {
+        if let Measurement::Cumulative { bytes, total } = &self.measurement {
+            bytes.store(0, Ordering::Relaxed);
+            total.store(total_bytes, Ordering::Relaxed);
         }
     }
 
@@ -224,7 +236,7 @@ impl Progress {
         let counts = match &self.measurement {
             _ if self.indeterminate.load(Ordering::Relaxed) => None,
             Measurement::Cumulative { bytes, total } => {
-                Some((bytes.load(Ordering::Relaxed), *total))
+                Some((bytes.load(Ordering::Relaxed), total.load(Ordering::Relaxed)))
             }
             Measurement::StagingFile(file) if self.downloading() => {
                 // Drop the lock before filesystem IO.

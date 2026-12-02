@@ -2,6 +2,40 @@ use super::*;
 use gpui_kit::{ScrollDelta, TestAppContext, test::TestWindowExt};
 
 #[gpui_kit::test]
+fn transcription_segments_preserve_draft_until_save(cx: &mut TestAppContext) {
+    let settings = open(cx);
+    cx.update_window(settings.handle, |_, window, cx| {
+        settings
+            .view
+            .update(cx, |view, _| view.page = SettingsPage::Transcription);
+        window.render_frame(cx);
+        window.scroll(
+            "settings-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-400.))),
+            cx,
+        );
+        for (button, expected) in [
+            ("mode-after-stop", TranscriptionMode::AfterStop),
+            ("mode-chunked", TranscriptionMode::Chunked),
+            ("mode-live", TranscriptionMode::Live),
+            ("mode-chunked", TranscriptionMode::Chunked),
+        ] {
+            window.render_frame(cx);
+            window.click(button, cx);
+            let view = settings.view.read(cx);
+            assert_eq!(view.draft.live_paste.unwrap().mode(), expected);
+            assert_eq!(view.live_pause.read(cx).value().start(), 600.);
+            assert_eq!(view.silence_threshold.read(cx).value().start(), -40.);
+            assert!(settings.take_save(cx).is_none());
+        }
+        window.render_frame(cx);
+        window.click("ok", cx);
+        let saved = settings.take_save(cx).unwrap();
+        assert_eq!(saved.live_paste.unwrap().mode(), TranscriptionMode::Chunked);
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
 fn statistics_follow_draft_and_ignore_stale_results_without_saving(cx: &mut TestAppContext) {
     let settings = open(cx);
     cx.update_window(settings.handle, |_, window, cx| {

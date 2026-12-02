@@ -45,16 +45,34 @@ impl AudioCapture for Capture {
 #[derive(Default)]
 struct Clipboard {
     text: Vec<String>,
+    copied: Vec<String>,
     fail: bool,
+    ambiguous: bool,
 }
 impl Paste<usize> for Clipboard {
     fn paste(&mut self, text: &str, target: usize, _: PasteShortcut) -> Result<(), String> {
         assert_eq!(target, 42);
+        self.copied.push(text.into());
+        if self.ambiguous {
+            return Err("Partial input; automatic retry is unsafe".into());
+        }
         if self.fail {
             return Err("Paste input was blocked".into());
         }
         self.text.push(text.into());
         Ok(())
+    }
+    fn paste_live(
+        &mut self,
+        text: &str,
+        target: usize,
+        shortcut: PasteShortcut,
+    ) -> Result<LivePaste, String> {
+        match self.paste(text, target, shortcut) {
+            Ok(()) => Ok(LivePaste::Posted),
+            Err(error) if !self.ambiguous => Ok(LivePaste::Deferred(error)),
+            Err(error) => Err(error),
+        }
     }
 }
 fn phrase(name: &str) -> LiveChunk<String> {
@@ -72,7 +90,19 @@ fn setup(
     chunks: Vec<LiveChunk<String>>,
     tail: Vec<LiveChunk<String>>,
 ) -> (Dictation<Capture, usize>, Settings, Clipboard) {
-    let settings = Settings::initial().unwrap();
+    setup_mode(
+        chunks,
+        tail,
+        voicepaste_core::settings::TranscriptionMode::Live,
+    )
+}
+fn setup_mode(
+    chunks: Vec<LiveChunk<String>>,
+    tail: Vec<LiveChunk<String>>,
+    mode: voicepaste_core::settings::TranscriptionMode,
+) -> (Dictation<Capture, usize>, Settings, Clipboard) {
+    let mut settings = Settings::initial().unwrap();
+    settings.live_paste.get_or_insert_default().set_mode(mode);
     let capture = Capture {
         chunks: chunks.into(),
         tail,
@@ -126,6 +156,98 @@ fn previews_never_paste_and_combined_final_lands_once_with_corrected_punctuation
     assert!(app.poll_live(&mut paste).is_none());
     assert_eq!(app.state(), State::Idle);
     assert_eq!(paste.text, ["Я хотів сказати.", " Ще фраза."]);
+}
+
+#[test]
+fn chunked_mode_keeps_clipboard_untouched_until_stop_and_drains_tail_once() {
+    use voicepaste_core::settings::TranscriptionMode;
+    let (mut app, mut settings, mut paste) = setup_mode(
+        vec![
+            phrase("preview"),
+            LiveChunk::Final { audio: None },
+            final_job("second"),
+        ],
+        vec![final_job("tail")],
+        TranscriptionMode::Chunked,
+    );
+    let preview = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &preview, "Перше.", &mut paste).unwrap();
+    assert!(app.poll_live(&mut paste).is_none()); // Reuse the preview as final.
+    let second = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &second, "Друге", &mut paste).unwrap();
+    assert!(paste.copied.is_empty());
+    assert!(!ack(&mut app, &second, "duplicate", &mut paste).unwrap());
+    // An edited settings object cannot alter the running session's snapshot.
+    settings
+        .live_paste
+        .as_mut()
+        .unwrap()
+        .set_mode(TranscriptionMode::Live);
+    app.toggle(Duration::from_secs(1), &settings, 0).unwrap();
+    assert!(matches!(app.state(), State::Draining(_)));
+    let tail = app.poll_live(&mut paste).unwrap().unwrap();
+    assert!(paste.copied.is_empty());
+    ack(&mut app, &tail, ", кінець.", &mut paste).unwrap();
+    assert!(paste.copied.is_empty());
+    assert!(app.poll_live(&mut paste).is_none());
+    assert_eq!(paste.copied, ["Перше. Друге, кінець."]);
+    assert_eq!(paste.text, paste.copied);
+    assert_eq!(app.state(), State::Idle);
+    assert!(app.poll_live(&mut paste).is_none());
+    assert!(!ack(&mut app, &tail, "late", &mut paste).unwrap());
+    assert_eq!(paste.copied.len(), 1);
+}
+
+#[test]
+fn chunked_stop_waits_for_in_flight_decode_and_failed_paste_keeps_complete_text() {
+    use voicepaste_core::settings::TranscriptionMode;
+    for blocked in [false, true] {
+        let (mut app, settings, mut paste) = setup_mode(
+            vec![final_job("first"), final_job("last")],
+            vec![],
+            TranscriptionMode::Chunked,
+        );
+        let first = app.poll_live(&mut paste).unwrap().unwrap();
+        ack(&mut app, &first, "Один.", &mut paste).unwrap();
+        let last = app.poll_live(&mut paste).unwrap().unwrap();
+        app.toggle(Duration::from_secs(1), &settings, 0).unwrap();
+        assert!(app.poll_live(&mut paste).is_none());
+        assert!(paste.copied.is_empty());
+        ack(&mut app, &last, "Два.", &mut paste).unwrap();
+        paste.fail = blocked;
+        let result = app.poll_live(&mut paste);
+        assert_eq!(paste.copied, ["Один. Два."]);
+        if blocked {
+            assert!(matches!(result, Some(Err(_))));
+            assert_eq!(app.abort_live().unwrap().unwrap(), "original");
+        } else {
+            assert!(result.is_none());
+            assert_eq!(app.state(), State::Idle);
+        }
+        assert!(app.poll_live(&mut paste).is_none());
+        assert_eq!(paste.copied.len(), 1);
+    }
+}
+
+#[test]
+fn chunked_cancel_and_silence_do_not_touch_clipboard() {
+    use voicepaste_core::settings::TranscriptionMode;
+    let (mut app, settings, mut paste) =
+        setup_mode(vec![final_job("first")], vec![], TranscriptionMode::Chunked);
+    let first = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &first, "Discard me", &mut paste).unwrap();
+    app.cancel(first.session).unwrap();
+    assert!(app.poll_live(&mut paste).is_none());
+    assert!(!ack(&mut app, &first, "late", &mut paste).unwrap());
+    assert!(paste.copied.is_empty());
+    app.toggle(Duration::from_secs(2), &settings, 42).unwrap();
+    app.capture.chunks.push_back(final_job("silence"));
+    let empty = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &empty, "  ", &mut paste).unwrap();
+    app.toggle(Duration::from_secs(3), &settings, 0).unwrap();
+    assert!(matches!(app.poll_live(&mut paste), Some(Err(error)) if error.contains("No speech")));
+    assert!(paste.copied.is_empty());
+    app.abort_live();
 }
 #[test]
 fn single_preview_final_is_reused_without_another_native_request() {
@@ -189,11 +311,117 @@ fn empty_final_and_failed_paste_preserve_original_for_recovery() {
     assert!(app.poll_live(&mut paste).unwrap().is_err());
     assert!(paste.text.is_empty());
     assert_eq!(app.abort_live().unwrap().unwrap(), "original");
-    let (mut app, _, mut paste) = setup(vec![final_job("speech")], vec![]);
+    let (mut app, settings, mut paste) = setup(vec![final_job("speech")], vec![]);
     let job = app.poll_live(&mut paste).unwrap().unwrap();
     paste.fail = true;
-    assert!(ack(&mut app, &job, "Text", &mut paste).is_err());
+    assert!(ack(&mut app, &job, "Text", &mut paste).unwrap());
+    app.toggle(Duration::from_secs(1), &settings, 0).unwrap();
+    assert!(app.poll_live(&mut paste).unwrap().is_err());
+    assert_eq!(paste.copied, ["Text", "Text"]);
     assert_eq!(app.abort_live().unwrap().unwrap(), "original");
+}
+
+#[test]
+fn deferred_blocks_accumulate_until_focus_returns_without_repeating_posted_text() {
+    let (mut app, settings, mut paste) =
+        setup((0..4).map(|_| final_job("block")).collect(), vec![]);
+    let first = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &first, "Вставлено.", &mut paste).unwrap();
+    paste.fail = true;
+    for text in ["Пропущено", ", ще."] {
+        let job = app.poll_live(&mut paste).unwrap().unwrap();
+        ack(&mut app, &job, text, &mut paste).unwrap();
+        assert!(!ack(&mut app, &job, "duplicate", &mut paste).unwrap());
+    }
+    assert_eq!(paste.copied.last().unwrap(), " Пропущено, ще.");
+    paste.fail = false;
+    let last = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &last, "Повернувся.", &mut paste).unwrap();
+    app.toggle(Duration::from_secs(1), &settings, 0).unwrap();
+    assert!(app.poll_live(&mut paste).is_none());
+    assert_eq!(paste.text, ["Вставлено.", " Пропущено, ще. Повернувся."]);
+    assert_eq!(app.state(), State::Idle);
+}
+
+#[test]
+fn stop_retries_pending_text_even_without_a_tail_and_retains_one_complete_clipboard() {
+    for restored in [false, true] {
+        let (mut app, settings, mut paste) =
+            setup(vec![final_job("one"), final_job("two")], vec![]);
+        paste.fail = true;
+        for text in ["Один.", "Два."] {
+            let job = app.poll_live(&mut paste).unwrap().unwrap();
+            ack(&mut app, &job, text, &mut paste).unwrap();
+        }
+        let attempts = paste.copied.len();
+        assert!(app.poll_live(&mut paste).is_none());
+        assert_eq!(paste.copied.len(), attempts); // No polling retry while recording.
+        app.toggle(Duration::from_secs(1), &settings, 0).unwrap();
+        paste.fail = !restored;
+        let result = app.poll_live(&mut paste);
+        assert_eq!(paste.copied, ["Один.", "Один. Два.", "Один. Два."]);
+        if restored {
+            assert!(result.is_none());
+            assert_eq!(paste.text, ["Один. Два."]);
+            assert_eq!(app.state(), State::Idle);
+            assert!(app.poll_live(&mut paste).is_none());
+        } else {
+            assert!(matches!(result, Some(Err(error)) if error.contains("could not be inserted")));
+            assert_eq!(app.abort_live().unwrap().unwrap(), "original");
+            assert!(app.poll_live(&mut paste).is_none());
+        }
+    }
+}
+
+#[test]
+fn stop_tail_joins_backlog_and_empty_finals_do_not_discard_it() {
+    let (mut app, settings, mut paste) = setup(
+        vec![final_job("first"), final_job("empty")],
+        vec![final_job("tail")],
+    );
+    paste.fail = true;
+    let first = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &first, "Перше.", &mut paste).unwrap();
+    let empty = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &empty, "  ", &mut paste).unwrap();
+    assert_eq!(paste.copied, ["Перше."]);
+    app.toggle(Duration::from_secs(1), &settings, 0).unwrap();
+    let tail = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &tail, "Кінець.", &mut paste).unwrap();
+    assert!(app.poll_live(&mut paste).unwrap().is_err());
+    assert_eq!(paste.copied, ["Перше.", "Перше. Кінець.", "Перше. Кінець."]);
+    app.abort_live();
+}
+
+#[test]
+fn cancel_discards_backlog_and_ambiguous_injection_does_not_retry() {
+    let (mut app, settings, mut paste) = setup(vec![final_job("first")], vec![]);
+    paste.fail = true;
+    let first = app.poll_live(&mut paste).unwrap().unwrap();
+    ack(&mut app, &first, "Старе.", &mut paste).unwrap();
+    app.cancel(first.session).unwrap();
+    app.toggle(Duration::from_secs(2), &settings, 42).unwrap();
+    assert!(!ack(&mut app, &first, "late", &mut paste).unwrap());
+    app.capture.chunks.push_back(final_job("new"));
+    let next = app.poll_live(&mut paste).unwrap().unwrap();
+    paste.fail = false;
+    paste.ambiguous = true;
+    assert!(
+        ack(&mut app, &next, "Нове.", &mut paste)
+            .unwrap_err()
+            .contains("Partial")
+    );
+    assert_eq!(paste.copied, ["Старе.", "Нове."]);
+    assert_eq!(app.abort_live().unwrap().unwrap(), "original");
+    assert!(app.poll_live(&mut paste).is_none());
+}
+
+#[test]
+fn uninserted_text_has_a_bound_without_truncating_previous_blocks() {
+    let mut live = Live::<String, usize>::new(SessionId(1), false);
+    live.append_text(&"x".repeat(PENDING_TEXT_LIMIT)).unwrap();
+    assert!(live.append_text("overflow").is_err());
+    assert_eq!(live.pending_text.len(), PENDING_TEXT_LIMIT);
 }
 #[test]
 fn queue_overload_stays_bounded_and_stop_can_fold_both_accepted_queues() {

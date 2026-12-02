@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 pub const PARAKEET_ID: &str = "parakeet-tdt-0.6b-v3";
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize)]
 pub struct Artifact {
     pub path: String,
     pub bytes: u64,

@@ -145,7 +145,7 @@ impl Runtime {
                 let mut model_ready = capture_preview;
                 let mut preparation_generation = 1u64;
                 let mut preparation = if capture_preview { None } else {
-                    prepare(&storage,&preferences.current().model,&sender,&thread_shutdown)
+                    prepare(&storage,preferences.current(),&sender,&thread_shutdown)
                 };
                 let mut last_progress = Instant::now();
                 if preparation.is_some() && !reliable(&sender, Event::PreparationStarted { generation: preparation_generation, model: preferences.current().model.clone() }, &thread_shutdown) { return; }
@@ -173,11 +173,11 @@ impl Runtime {
                         if previous.model != current.model || TranscriptionOptions::from(&previous) != TranscriptionOptions::from(current) || !current.keep_in_memory {
                             worker.release();
                         }
-                        if previous.model != current.model && !capture_preview {
+                        if (previous.model != current.model || previous.device != current.device) && !capture_preview {
                             drop(preparation.take()); model_ready=false;
                             preparation_generation = preparation_generation.checked_add(1).expect("Preparation generation exhausted");
                             if !reliable(&sender, Event::PreparationStarted { generation: preparation_generation, model: current.model.clone() }, &thread_shutdown) { break; }
-                            preparation=prepare(&storage,&current.model,&sender,&thread_shutdown);
+                            preparation=prepare(&storage,current,&sender,&thread_shutdown);
                         } else if model_ready && !capture_preview && current.keep_in_memory
                             && let Err(error) = worker.preload(current) { report(&storage,&sender,error); }
                     }
@@ -197,7 +197,7 @@ impl Runtime {
                             worker.release();drop(preparation.take());model_ready=false;
                             preparation_generation = preparation_generation.checked_add(1).expect("Preparation generation exhausted");
                             if !reliable(&sender, Event::PreparationStarted { generation: preparation_generation, model }, &thread_shutdown) { break; }
-                            match crate::adapters::models::Preparation::start_with_download(storage.root.clone(),&preferences.current().model,true) {
+                            match crate::adapters::models::Preparation::start_with_download(storage.root.clone(),preferences.current(),true) {
                                 Ok(task)=>preparation=Some(task),
                                 Err(error)=>{
                                     storage.log(&error);
@@ -326,13 +326,13 @@ impl Runtime {
                         model_ready = result.is_ok();
                         if model_ready && !reliable(&sender, Event::ModelReady { model: preferences.current().model.clone() }, &thread_shutdown) { break; }
                         let message = match result {
-                            Ok(_) => format!("{} is ready (verified local model)", preferences.current().model),
+                            Ok(_) => format!("{} is ready (verified model and runtime)", preferences.current().model),
                             Err(error) => {
                                 storage.log(&error);
                                 let event = if error.contains("cancelled") {
                                     Event::ModelPreparationCancelled { model: preferences.current().model.clone() }
                                 } else {
-                                    Event::ModelPreparationFailed { model: preferences.current().model.clone(), message: format!("Could not prepare the selected model. Verified files and resumable downloads are retained. Try Start recording again to retry.\n\n{error}") }
+                                    Event::ModelPreparationFailed { model: preferences.current().model.clone(), message: format!("Could not prepare the selected model and inference runtime. Verified files and resumable downloads are retained. Try Start recording again to retry.\n\n{error}") }
                                 };
                                 if !reliable(&sender, event, &thread_shutdown) { break; }
                                 error
@@ -548,11 +548,11 @@ fn current_preparation(requested: u64, current: u64, active: bool) -> bool {
 
 fn prepare(
     storage: &Storage,
-    model: &str,
+    settings: &Settings,
     sender: &SyncSender<Event>,
     shutdown: &AtomicBool,
 ) -> Option<Preparation> {
-    match Preparation::start_with_download(storage.root.clone(), model, true) {
+    match Preparation::start_with_download(storage.root.clone(), settings, true) {
         Ok(task) => Some(task),
         Err(error) => {
             storage.log(&error);
@@ -568,7 +568,7 @@ fn prepare(
             let _ = reliable(
                 sender,
                 Event::ModelPreparationFailed {
-                    model: model.into(),
+                    model: settings.model.clone(),
                     message: error,
                 },
                 shutdown,

@@ -1,4 +1,21 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=VOICEPASTE_RUNTIME_CATALOG");
+    let catalog = std::env::var_os("VOICEPASTE_RUNTIME_CATALOG");
+    let bytes = if let Some(path) = catalog {
+        println!(
+            "cargo:rerun-if-changed={}",
+            std::path::Path::new(&path).display()
+        );
+        std::fs::read(path).expect("xtask runtime catalog must be readable")
+    } else {
+        // Direct cargo checks/tests do not prepare distributable artifacts.
+        // A host built this way fails explicitly if provisioning is requested.
+        b"null".to_vec()
+    };
+    let output =
+        std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
+    std::fs::write(output.join("runtime-catalog.json"), bytes)
+        .expect("Cannot write embedded runtime catalog");
     println!("cargo:rerun-if-changed=native/macos-host.m");
     println!("cargo:rerun-if-changed=native/macos-input.m");
     println!("cargo:rerun-if-changed=native/macos-overlay.m");

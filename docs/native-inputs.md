@@ -40,20 +40,49 @@ is not independent provenance for a folder writable by an untrusted party. Treat
 the native build cache and explicit input folders as trusted build inputs, not as
 a security boundary against a writer who can alter both files and inventory.
 
-## Packaged runtime
+## Runtime distribution
 
-The lock file owns `runtimeFiles` and `hostFiles`; do not maintain another DLL list.
-The host's VC++ DLL sits next to `VoicePaste.exe`, not just in `runtime/`.
-The worker/runtime files live together in `runtime/`. Validated CT2 uses cuBLAS,
-not cuDNN; Parakeet's ONNX CUDA provider requires the packaged cuDNN components.
-`msvcp140_1.dll` is required by ONNX Runtime.
+`xtask/native-inputs.json` owns the DLL list and its GPU pack classification.
+The worker is built first, then `xtask/src/runtime_packs.rs` creates deterministic,
+content-addressed `base`, `cublas` and `parakeet-cuda` ZIPs. Base owns CPU inference,
+VAD, the worker and all native notices; cuBLAS is shared by both NVIDIA backends.
+The Parakeet extension owns ONNX CUDA/cuDNN and associated CUDA libraries.
+CPU needs base only; Whisper CUDA needs base/cuBLAS; Parakeet CUDA needs all three.
+Auto preserves its GPU-first policy and explicit CPU fallback, including CPU retries
+from an already prepared GPU runtime set. CUDA-only never changes device policy.
 
-Packaging checks each EXE/DLL import against adjacent packaged files or an explicit
-Windows OS/driver allowlist. Arbitrary DLLs installed on the builder are not
-accepted merely because they exist in System32. Dynamic libraries/models also
-have explicit required-file checks. ZIP validation checks the root/version/profile,
-required host/worker/native entries, unique safe names, byte sizes and SHA-256.
-User data is never sourced from `build/release/` or included in the ZIP.
+Each pack's compressed size/hash and individual artifact sizes/hashes are compiled
+into the host, including the exact worker built with it. Catalogs for other builds
+cannot substitute a worker. Host-only archives include the host CRT beside the EXE,
+assets, notices and a reviewable `runtime-catalog.json`; they exclude worker/native
+runtime payloads, models and all personal data. Release Actions upload matching
+runtime ZIPs/checksums to the stable, non-latest `runtimes` release; existing assets
+are reused only when their size and GitHub SHA-256 digest match exactly. Versioned
+application releases contain only the small application ZIP/checksum. Runtime assets are not
+published by local builds. Changing the application version/tag is still a separate
+release operation. Unpublished new runtime content is not available from that release; local runnable
+builds seed matching archives from the build cache instead.
+
+Preparation uses the existing owned job, cancellation/progress, resumable HTTPS,
+exact size/SHA-256 validation and model verification receipts. ZIP extraction is
+bounded, rejects extra/duplicate/unsafe/symlink entries and enforces pinned sizes.
+Only verified complete directories are published. Data lives under
+`data/runtimes/{downloads,packs,sets}`; file locks serialize writers, staged transfers
+survive cancellation, unchanged receipts skip rehashing, and immutable complete sets
+are selected before launching a worker. Hard links share unchanged native files
+between device/backend sets on compatible filesystems; copies are the fallback.
+Loaded DLLs are never overwritten. Changed files invalidate receipts; receipts are
+a performance cache, not protection from a malicious local writer.
+
+`cargo xtask build` refreshes the canonical runnable folder and seeds runtime
+archives locally without model downloads. `--no-deploy` leaves that folder unchanged.
+`cargo xtask package` also stages the application ZIP and separate runtime packs in
+`build/package/`. Local caches/staging remain in `build/cache/`. Keep `data/` when
+updating; application manifests never own the runtime cache. Compatible files from
+an existing full `runtime/` can be reused only after pinned-hash verification.
+
+Windows system libraries and the NVIDIA driver remain external prerequisites.
+No Python environment, pip, CUDA SDK or system runtime modification is involved.
 
 ## Acceptance boundaries
 
@@ -69,7 +98,7 @@ Microsoft's runtime EULA alone is not a standalone redistribution grant; applica
 Visual Studio Distributable Code terms must be reviewed. Artwork rights and complete
 native redistribution review remain open, so tag workflows create draft releases.
 Clean-machine and hardware/driver testing are distinct from structural ZIP checks.
-Local Release evidence: full workspace fmt/tests/clippy and ZIP verification passed.
+Historical evidence before runtime splitting: full workspace fmt/tests/clippy and ZIP verification passed.
 The extracted ZIP's host passed `--check` with a restricted PATH. Its worker loaded
 with VAD off/on; with an existing tokenizer but deliberately absent weights, both
 reached the expected CT2 `model.bin` error. The VAD-on route therefore initialized
@@ -86,3 +115,10 @@ behavior, clean-machine acceptance or the macOS backend.
 
 Build-tool regressions: `cargo test --locked --package xtask` (no network/GPU/models).
 Full Windows checks: `cargo xtask check --release`.
+
+Runtime splitting qualification (2026-12-02): the canonical Debug package prepared
+its locally seeded packs offline and transcribed an existing synthetic English WAV
+through both Whisper turbo and Parakeet in CPU, CUDA Auto and CUDA-only modes.
+The test uses saved model files without changing saved settings, microphone capture
+or clipboard input. This is real backend inference with the restricted worker DLL
+search path, not clean-machine, real speech quality, live-paste or macOS acceptance.

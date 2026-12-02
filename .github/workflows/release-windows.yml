@@ -8,7 +8,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-release-${{ github.ref }}
+  # Versioned releases share the immutable runtimes asset store.
+  group: windows-release
   cancel-in-progress: false
 
 jobs:
@@ -60,6 +61,31 @@ jobs:
         run: |
           set -euo pipefail
           (cd release-assets && sha256sum --check ./*.sha256)
+          published=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .draft")
+          if [ "$published" = "false" ]; then
+            echo "Refusing to modify an already published release" >&2
+            exit 1
+          fi
+          # Runtime assets have immutable content-addressed names. Keep them in
+          # one non-latest release; app updates upload only new/changed packs.
+          if ! gh release view runtimes >/dev/null 2>&1; then
+            gh release create runtimes --target "$GITHUB_SHA" --draft --latest=false --title "Inference runtimes" --notes "Verified inference runtime assets downloaded by VoicePaste when needed. Download the application from a versioned VoicePaste release."
+          fi
+          for file in release-assets/VoicePaste-runtime-*.zip release-assets/VoicePaste-runtime-*.zip.sha256; do
+            name=$(basename "$file")
+            digest=$(sha256sum "$file" | cut -d ' ' -f 1)
+            size=$(stat -c '%s' "$file")
+            existing_asset=$(gh api "repos/$GH_REPO/releases/tags/runtimes" --jq ".assets[] | select(.name == \"$name\") | [.size, .digest] | @tsv")
+            if [ -n "$existing_asset" ]; then
+              if [ "$existing_asset" != "$size"$'\t'"sha256:$digest" ]; then
+                echo "Refusing to replace an existing runtime asset: $name" >&2
+                exit 1
+              fi
+            else
+              gh release upload runtimes "$file"
+            fi
+          done
+          gh release edit runtimes --draft=false --latest=false
           existing=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .draft")
           if [ -z "$existing" ]; then
             gh release create "$RELEASE_TAG" --verify-tag --draft --title "VoicePaste ${RELEASE_TAG#v}" --notes-file release-assets/release-notes.md
@@ -68,5 +94,5 @@ jobs:
             exit 1
           fi
           gh release edit "$RELEASE_TAG" --notes-file release-assets/release-notes.md
-          gh release upload "$RELEASE_TAG" release-assets/*.zip release-assets/*.sha256 --clobber
+          gh release upload "$RELEASE_TAG" release-assets/VoicePaste-[0-9]*.zip release-assets/VoicePaste-[0-9]*.zip.sha256 --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest

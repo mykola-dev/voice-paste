@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-02
+
+### Features
+
+- Choose between full-recording transcription after Stop, chunked transcription with one combined paste after Stop, and live block insertion using a three-button mode selector.
+
+### Improvements
+
+- Make Windows application downloads lightweight by fetching verified inference runtimes on demand for the selected model and device, and reusing them across updates.
+
+### Fixes
+
+- Retain and combine live blocks when paste is blocked before keyboard dispatch, retry with subsequent blocks and after Stop, and keep the remainder on the clipboard when clipboard writing succeeds.
+
 ## [2.1.0] - 2026-12-01
 
 ### Features

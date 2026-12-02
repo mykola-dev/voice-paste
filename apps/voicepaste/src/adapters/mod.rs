@@ -26,6 +26,8 @@ pub mod platform;
 #[cfg(target_os = "macos")]
 #[path = "platform/macos.rs"]
 pub mod platform;
+#[cfg(target_os = "windows")]
+pub(crate) mod runtime_assets;
 pub(crate) mod settings_theme;
 pub mod settings_window;
 #[cfg(target_os = "windows")]

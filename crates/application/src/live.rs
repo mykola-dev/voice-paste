@@ -1,8 +1,10 @@
 //! One ordered, bounded live session. The worker still owns native requests/retries.
-use super::{AudioCapture, Dictation, LiveChunk, Paste, Settings, Submission};
+use super::{AudioCapture, Dictation, LiveChunk, LivePaste, Paste, Settings, Submission};
 use std::collections::VecDeque;
 use voicepaste_core::{ChunkId, SessionId, State};
 const QUEUE_LIMIT: usize = 8;
+// Bound retention even during an indefinitely unattended recording.
+const PENDING_TEXT_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub(super) enum DecodeKind {
@@ -21,6 +23,9 @@ pub(super) struct Live<A, T> {
     pub in_flight: Option<Pending>,
     next_chunk: u64,
     pub pasted: bool,
+    pub paste_on_stop: bool,
+    pending_text: String,
+    paste_error: Option<String>,
     pub ended: Option<(A, Settings, T)>,
     pub tentative: String,
     pub single_text: Option<String>,
@@ -29,19 +34,70 @@ pub(super) struct Live<A, T> {
 }
 
 impl<A, T> Live<A, T> {
-    pub fn new(id: SessionId) -> Self {
+    pub fn new(id: SessionId, paste_on_stop: bool) -> Self {
         Self {
             id,
             queue: VecDeque::new(),
             in_flight: None,
             next_chunk: 0,
             pasted: false,
+            paste_on_stop,
+            pending_text: String::new(),
+            paste_error: None,
             ended: None,
             tentative: String::new(),
             single_text: None,
             slow_decodes: 0,
             measured: None,
         }
+    }
+    pub fn append_text(&mut self, text: &str) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let space = (self.pasted || !self.pending_text.is_empty())
+            && !text.starts_with(['.', ',', '!', '?', ';', ':', ')', ']', '}']);
+        if self
+            .pending_text
+            .len()
+            .saturating_add(text.len())
+            .saturating_add(usize::from(space))
+            > PENDING_TEXT_LIMIT
+        {
+            return Err("Uninserted live text exceeded the retention limit; original audio retained for recovery".into());
+        }
+        if space {
+            self.pending_text.push(' ');
+        }
+        self.pending_text.push_str(text);
+        Ok(())
+    }
+    pub fn try_paste(
+        &mut self,
+        target: T,
+        shortcut: voicepaste_core::settings::PasteShortcut,
+        paste: &mut impl Paste<T>,
+    ) -> Result<(), String> {
+        if self.pending_text.is_empty() {
+            return Ok(());
+        }
+        let attempt = if self.paste_on_stop {
+            // One paste after drain, preserving native restore/clipboard fallback.
+            paste
+                .paste(&self.pending_text, target, shortcut)
+                .map(|()| LivePaste::Posted)
+        } else {
+            paste.paste_live(&self.pending_text, target, shortcut)
+        }?;
+        match attempt {
+            LivePaste::Posted => {
+                self.pending_text.clear();
+                self.paste_error = None;
+                self.pasted = true;
+            }
+            LivePaste::Deferred(error) => self.paste_error = Some(error),
+        }
+        Ok(())
     }
     pub fn preview(&mut self, text: &str) {
         self.single_text = Some(text.to_owned());
@@ -226,6 +282,22 @@ impl<C: AudioCapture, T> Dictation<C, T> {
             }));
         }
         if live.ended.is_some() {
+            // One last attempt, including Stop with silence/no new final block.
+            // On failure return to the existing recovery owner, never poll-retry.
+            if !live.pending_text.is_empty() {
+                let (_, settings, target) = live.ended.as_ref()?;
+                if let Err(error) = live.try_paste(target.clone(), settings.paste_shortcut, paste) {
+                    return Some(Err(error));
+                }
+                if !live.pending_text.is_empty() {
+                    return Some(Err(format!(
+                        "Live text could not be inserted. {}",
+                        live.paste_error
+                            .as_deref()
+                            .unwrap_or("Manual paste is required")
+                    )));
+                }
+            }
             if !live.pasted {
                 return Some(Err("No speech detected during live dictation".into()));
             }

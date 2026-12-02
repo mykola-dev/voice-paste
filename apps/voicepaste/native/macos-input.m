@@ -161,8 +161,8 @@ void vp_input_destroy(void *raw) {
 int32_t vp_focus_capture(void) { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier; }
 
 // Called only on the dictation owner thread, never while holding GPUI borrows.
-// Failure to restore deliberately retains current focus, matching Windows policy.
-bool vp_paste_prepare(const uint8_t *bytes, size_t length, int32_t pid, uint32_t *error) {
+// Once-after-Stop restores focus; live insertion never activates another app.
+bool vp_paste_prepare(const uint8_t *bytes, size_t length, int32_t pid, bool live, uint32_t *error) {
     @autoreleasepool {
         *error = 0;
         NSString *text = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
@@ -171,7 +171,8 @@ bool vp_paste_prepare(const uint8_t *bytes, size_t length, int32_t pid, uint32_t
         [clipboard clearContents];
         if (![clipboard setString:text forType:NSPasteboardTypeString]) { *error = 2; return false; }
         if (!AXIsProcessTrusted() || !CGPreflightPostEventAccess()) { *error = 3; return false; }
-        if (pid > 0 && pid != NSRunningApplication.currentApplication.processIdentifier) {
+        if (live && (pid <= 0 || vp_focus_capture() != pid)) { *error = 5; return false; }
+        if (!live && pid > 0 && pid != NSRunningApplication.currentApplication.processIdentifier) {
             NSRunningApplication *target = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
             if (target && !target.terminated) {
                 [target activateWithOptions:0];
@@ -183,7 +184,7 @@ bool vp_paste_prepare(const uint8_t *bytes, size_t length, int32_t pid, uint32_t
     }
 }
 
-bool vp_paste_post(uint32_t *error) {
+bool vp_paste_post(int32_t pid, bool live, uint32_t *error) {
     @autoreleasepool {
         *error = 0;
         if (!CGPreflightPostEventAccess()) { *error = 3; return false; }
@@ -204,6 +205,10 @@ bool vp_paste_post(uint32_t *error) {
         CGEventSetFlags(down, kCGEventFlagMaskCommand);
         CGEventSetFlags(up, kCGEventFlagMaskCommand);
         CGEventSetFlags(commandUp, 0);
+        if (live && (pid <= 0 || vp_focus_capture() != pid)) {
+            CFRelease(commandDown); CFRelease(down); CFRelease(up); CFRelease(commandUp); CFRelease(source);
+            *error = 5; return false;
+        }
         CGEventPost(kCGHIDEventTap, commandDown);
         CGEventPost(kCGHIDEventTap, down);
         CGEventPost(kCGHIDEventTap, up);

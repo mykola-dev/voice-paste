@@ -4,7 +4,7 @@
 mod windows;
 #[cfg(target_os = "windows")]
 pub(super) use windows::{
-    exclusive_options, private_options, replace, replace_preserving, stable_read,
+    exclusive_options, private_options, reject_links, replace, replace_preserving, stable_read,
 };
 #[cfg(target_os = "macos")]
 mod macos;

@@ -14,6 +14,7 @@ pub struct Inputs {
     pub ct2_revision: String,
     pub host_files: Vec<String>,
     pub runtime_files: Vec<String>,
+    pub runtime_packs: BTreeMap<String, Vec<String>>,
     ct2_source: Download,
     archives: Vec<Archive>,
     notices: Vec<Download>,

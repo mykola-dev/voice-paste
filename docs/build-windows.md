@@ -28,17 +28,19 @@ save or download a model.
 
 ## Run the portable release
 
-Download `VoicePaste-2.0.0-windows-x86_64.zip` from GitHub Releases and extract it
-to a writable folder. Run `VoicePaste.exe`; keep `runtime/` alongside it.
+Download the versioned Windows application ZIP from GitHub Releases and extract
+it to a writable folder. Run `VoicePaste.exe`; the host prepares its runtime cache
+automatically. Runtime asset ZIPs are hosted separately under **Inference runtimes**.
 The default CUDA-only configuration requires a compatible NVIDIA GPU/driver.
-Model weights are not included: first normal startup provisions the selected
-model and needs internet access and sufficient disk space. Use `--settings` to
+Model weights and inference runtimes are not included in the application ZIP:
+first normal startup provisions the selected model/device and needs internet access
+and sufficient disk space. Unchanged verified runtime packs are reused across updates. Use `--settings` to
 open Settings without loading a model. Defaults, including device/model options,
 are documented in the linked settings snapshot above.
 
 To upgrade or move the application, quit it first and copy your existing `data/`
 folder into the new extracted folder. This preserves settings, custom prompts and
-downloaded models. Never overwrite an active recording or an open Settings draft.
+downloaded models and runtimes. Never overwrite an active recording or an open Settings draft.
 
 ## Build and checks (Windows x64)
 
@@ -72,6 +74,7 @@ cargo xtask verify --archive build/package/VoicePaste-2.0.0-windows-x86_64.zip
 
 `xtask/` is a standalone build-tool crate with cohesive filesystem, native-input,
 process and packaging modules. It never depends on application/native ML crates.
+It depends only on shared core artifact contracts, not the GUI or ML backends.
 Its tests can run on Windows/Linux/macOS (`cargo test --locked -p xtask`), but
 Windows application compilation/packaging requires Windows x64 with MSVC; the
 separate Apple Silicon preview task builds and packages on macOS.
@@ -94,7 +97,13 @@ tools and temporary staging live under **`build/cache/`**; Cargo uses
 `build/cache/target/`. There are no other canonical output folders.
 
 ZIPs always come from fresh staging, never from a personal runnable folder.
-They exclude settings, prompts, models and sessions. Existing `data/` contents
+The application ZIP excludes worker/runtime payloads, settings, prompts, models and sessions.
+Separate content-addressed runtime ZIPs/checksums are emitted beside it. The host embeds
+their exact catalog; Release Actions publish new matching runtime assets to the
+non-latest `runtimes` release and reuse existing assets only after size/digest checks. Local
+builds seed runtime downloads into `data/runtimes/downloads/` without network access
+or model downloads; the app publishes only the selected verified runtime on setup.
+Existing `data/` contents
 are preserved on rebuild. Publication preflights file locks and refuses unsafe
 paths/unmanaged collisions; it never terminates or launches applications.
 Quit the target portable instance yourself after saving drafts/finishing recording

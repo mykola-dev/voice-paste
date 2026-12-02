@@ -77,8 +77,12 @@ pub fn filter(
 }
 pub(crate) type Preparation = Job;
 impl Job {
-    pub fn start_with_download(root: PathBuf, name: &str, download: bool) -> Result<Self, String> {
-        let model = selected(name)?;
+    pub fn start_with_download(
+        root: PathBuf,
+        settings: &voicepaste_core::settings::Settings,
+        download: bool,
+    ) -> Result<Self, String> {
+        let model = selected(&settings.model)?;
         let progress = Progress::staging_file(format!("Checking {}", model.name));
         Self::spawn(progress, move |stop, status| {
             prepare(&root, &model, download, stop, status)
@@ -120,7 +124,7 @@ fn prepare(
     lock.try_lock()
         .map_err(|e| format!("Model is locked: {e}"))?;
     let expected = receipt_model(model)?;
-    if verification::Receipt::current(&directory, &expected) {
+    if verification::Receipt::current(&directory, &expected.revision, &expected.files) {
         check(stop)?;
         status.message(format!(
             "Using verified local {} (unchanged files)",
@@ -177,7 +181,7 @@ fn prepare(
     }
     // Check hashes against a stable before/after fingerprint before recording
     // the shortcut. Unlike Windows, open files cannot deny external writers.
-    let before = verification::Receipt::inspect(&directory, &expected)
+    let before = verification::Receipt::inspect(&directory, &expected.revision, &expected.files)
         .ok_or("Model files changed during verification")?;
     for artifact in &expected.files {
         check(stop)?;
@@ -185,7 +189,7 @@ fn prepare(
             return Err("Model files changed during verification".into());
         }
     }
-    let after = verification::Receipt::inspect(&directory, &expected)
+    let after = verification::Receipt::inspect(&directory, &expected.revision, &expected.files)
         .ok_or("Model files changed during verification")?;
     if before != after {
         return Err("Model files changed during verification".into());
@@ -285,7 +289,8 @@ mod tests {
         assert!(!status.downloading());
         assert!(verification::Receipt::current(
             &directory,
-            &receipt_model(&model).unwrap()
+            &receipt_model(&model).unwrap().revision,
+            &receipt_model(&model).unwrap().files
         ));
         prepare(&root, &model, false, &stop, &status).unwrap();
         assert!(status.snapshot().contains("unchanged files"));
@@ -301,7 +306,8 @@ mod tests {
         fs::write(&path, &corrupt).unwrap();
         assert!(!verification::Receipt::current(
             &directory,
-            &receipt_model(&model).unwrap()
+            &receipt_model(&model).unwrap().revision,
+            &receipt_model(&model).unwrap().files
         ));
         assert!(prepare(&root, &model, false, &stop, &status).is_err());
         assert_eq!(fs::read(&path).unwrap(), corrupt);

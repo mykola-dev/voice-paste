@@ -8,7 +8,7 @@ use windows_sys::Win32::{
 
 /// Moves from input callback to recording to pending transcription to paste.
 /// This does not keep the foreign window alive. Windows validates the handle at
-/// restore time; failure intentionally leaves current focus as the paste target.
+/// restore time. Live delivery instead requires this window to be foreground.
 /// Cloning copies a borrowed snapshot for ordered live phrases; it never owns HWND.
 #[derive(Default, Clone)]
 pub struct FocusTarget {
@@ -40,6 +40,11 @@ impl FocusTarget {
                 SetForegroundWindow(self.window as HWND);
             }
         }
+    }
+
+    pub(super) fn is_foreground(&self) -> bool {
+        // SAFETY: query only; equality grants no ownership of a foreign window.
+        self.window != 0 && unsafe { GetForegroundWindow() } as usize == self.window
     }
 }
 

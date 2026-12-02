@@ -9,7 +9,7 @@ use std::{
     thread,
     time::Duration,
 };
-use voicepaste_application::Paste;
+use voicepaste_application::{LivePaste, Paste};
 use voicepaste_core::settings::PasteShortcut;
 use windows_sys::Win32::{
     Foundation::*,
@@ -27,13 +27,39 @@ impl Paste<FocusTarget> for ClipboardPaste {
         target: FocusTarget,
         shortcut: PasteShortcut,
     ) -> Result<(), String> {
+        match self.attempt(text, target, shortcut, false)? {
+            LivePaste::Posted => Ok(()),
+            LivePaste::Deferred(error) => Err(error),
+        }
+    }
+
+    fn paste_live(
+        &mut self,
+        text: &str,
+        target: FocusTarget,
+        shortcut: PasteShortcut,
+    ) -> Result<LivePaste, String> {
+        self.attempt(text, target, shortcut, true)
+    }
+}
+
+impl ClipboardPaste {
+    fn attempt(
+        &mut self,
+        text: &str,
+        target: FocusTarget,
+        shortcut: PasteShortcut,
+        live: bool,
+    ) -> Result<LivePaste, String> {
         if shortcut == PasteShortcut::CmdV {
             return Err("Cmd+V is a macOS paste shortcut; clipboard was not changed".into());
         }
         if self.shutdown.load(Ordering::Acquire) {
             return Err("Paste cancelled by shutdown".into());
         }
-        target.restore();
+        if !live {
+            target.restore();
+        }
         let mut last = String::new();
         for attempt in 0..6 {
             if self.shutdown.load(Ordering::Acquire) {
@@ -45,6 +71,9 @@ impl Paste<FocusTarget> for ClipboardPaste {
                     if self.shutdown.load(Ordering::Acquire) {
                         return Err("Paste cancelled by shutdown; text remains in clipboard".into());
                     }
+                    if live && !target.is_foreground() {
+                        return Ok(LivePaste::Deferred("The original window is not active; accumulated text remains in the clipboard for manual paste".into()));
+                    }
                     return inject(shortcut);
                 }
                 Err(error) => last = error,
@@ -53,7 +82,9 @@ impl Paste<FocusTarget> for ClipboardPaste {
                 thread::sleep(Duration::from_millis(10 << attempt));
             }
         }
-        Err(format!("Cannot set clipboard: {last}"))
+        Ok(LivePaste::Deferred(format!(
+            "Cannot set clipboard: {last}. Accumulated text is retained in this session, but the clipboard could not be updated"
+        )))
     }
 }
 
@@ -166,7 +197,7 @@ fn input(key: u16, up: bool) -> INPUT {
     };
     value
 }
-fn inject(shortcut: PasteShortcut) -> Result<(), String> {
+fn inject(shortcut: PasteShortcut) -> Result<LivePaste, String> {
     let sequence = sequence(shortcut);
     if sequence.is_empty() {
         return Err("Unsupported Windows paste shortcut; no input was injected".into());
@@ -181,7 +212,13 @@ fn inject(shortcut: PasteShortcut) -> Result<(), String> {
         )
     } as usize;
     if sent == inputs.len() {
-        return Ok(());
+        return Ok(LivePaste::Posted);
+    }
+    if sent == 0 {
+        return Ok(LivePaste::Deferred(
+            "Paste input was blocked; accumulated text remains in the clipboard for manual paste"
+                .into(),
+        ));
     }
     // Release only our successfully injected, still-held keys, in reverse order.
     let mut held = Vec::new();
@@ -212,6 +249,10 @@ fn inject(shortcut: PasteShortcut) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_without_a_captured_target_cannot_authorize_foreground_input() {
+        assert!(!FocusTarget::current().is_foreground());
+    }
     #[test]
     fn macos_shortcut_is_rejected_before_any_clipboard_or_input_effect() {
         let mut paste = ClipboardPaste {

@@ -63,7 +63,7 @@ fn parse(args: Vec<OsString>, policy: &CliPolicy) -> Result<Mode, String> {
 
 fn prepare(storage: &Storage, download: bool, progress: bool) -> Result<(), String> {
     let mut job =
-        Preparation::start_with_download(storage.root.clone(), &storage.settings.model, download)?;
+        Preparation::start_with_download(storage.root.clone(), &storage.settings, download)?;
     loop {
         if let Some(result) = job.poll() {
             let directory = result?;

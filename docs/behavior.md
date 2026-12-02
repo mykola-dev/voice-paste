@@ -22,11 +22,18 @@
 
 ### Optional live phrase insertion
 
-- Settings → Transcription offers “Live transcription”.
-  It defaults on, including when absent from older settings. An explicitly saved
-  enabled/disabled choice and saved prompts are preserved. Turning it off restores
-  once-after-Stop mode and disables the pause/threshold controls; turning it on
-  enables those controls. The session snapshots all options at Start.
+- Settings → Transcription offers one three-segment “Transcription mode” selector:
+  “After Stop” records the full audio before transcription and pastes once;
+  “Chunked” transcribes/finalizes chunks while recording, joins finalized text in
+  order, waits for all pending work after Stop and pastes the whole text once;
+  “Live paste” inserts finalized blocks while recording.
+  Chunked mode never changes the clipboard before the final combined paste.
+  Both segmented modes use the same phrase/span/worker pipeline and expose the
+  pause/threshold controls; After Stop hides them. Escape cancels retained text.
+  The session snapshots the mode and all options at Start. Legacy disabled
+  settings select After Stop, legacy enabled/absent settings retain Live paste.
+  The optional pasteOnStop field selects Chunked only when segmentation is enabled.
+  Public defaults and saved prompts remain unchanged.
 - Pause: 200–2000 ms, default 600 ms. Silence threshold: -70 to -15 dBFS, default
   -40 dBFS, measured as RMS of actual 16-kHz PCM in 20-ms frames (independent of
   overlay gain). It is an audio-level threshold, not Silero's speech probability.
@@ -44,7 +51,7 @@
   bound, or on Stop. Decode multiple phrases together for punctuation/context;
   reuse the result when there is exactly one already decoded phrase. Stop's open
   tail is decoded only for finalization, without a redundant preview pass.
-  Paste each final once; never rewrite already inserted text or strip punctuation
+  Paste each final once dispatched; never rewrite already inserted text or strip punctuation
   heuristically. This can delay the first paste; preview text is never pasted.
 - Capture continues during decoding. Finalized preview/final WAV jobs and reuse
   markers share one FIFO and one native request in flight. Capture/application
@@ -58,19 +65,40 @@
   Keep the 30-second hard bound and Stop flush. Fast results reset the counter;
   finals, duplicates and stale results cannot trigger the policy. A new recording
   restores pause cuts. This scheduling policy does not guarantee faster inference.
+- In Chunked mode, only finalized blocks enter the retained transcript; previews
+  never enter it. Empty finals do not clear it. The retention bound is the same
+  4 MiB as deferred Live text. After drain, the one paste uses the ordinary target
+  restoration/clipboard fallback policy, and is not automatically repeated on
+  failure. When clipboard writing succeeds, the entire transcript is available
+  for manual paste even if keyboard delivery fails.
 - Session/chunk/request/worker-generation checks reject stale, repeated or
   out-of-order results before preview or paste. Empty finals do not modify the clipboard.
   Join nonempty finalized blocks with a space, except before closing punctuation.
 - Escape discards pending phrases and stops the worker reader before deleting
   disposable chunk files. Text already inserted stays; there is no rollback or
-  automatic whole-recording retry. Shutdown, capture/STT/queue/paste errors retain
+  automatic whole-recording retry. Shutdown, capture/STT/queue/ambiguous paste errors retain
   the original audio, rather than replaying already inserted text.
-- Each finalized block uses the same paste path as once-after-Stop delivery: restore
-  the original target before paste, with current-focus fallback if restoration
-  fails. Switching windows/applications does not stop recording, decoding or the
-  pending queue. The overlay stays nonactivating. Field/caret changes inside the
-  target are not tracked. Native focus/paste and visual acceptance remain device
-  checks; deterministic/native-worker tests do not prove them.
+- Live insertion requires the original window (Windows) or application (macOS)
+  to be foreground immediately before keyboard dispatch. It does not activate a
+  background target or paste into another application. Once-after-Stop delivery
+  retains its original restore/current-focus fallback policy.
+- If no paste keystroke was posted (focus mismatch, clipboard failure, or blocked
+  input), keep the finalized text and append subsequent finals in order with the
+  same spacing rules. Retry on the next nonempty final and once after Stop/drain,
+  even if Stop produces no new audio. Do not busy-retry while recording. Retain
+  up to 4 MiB of uninserted UTF-8 text; overflow stops with recoverable original audio.
+  After the last failed attempt, report the error and retain the original audio.
+  When clipboard writing succeeds, it contains the entire uninserted remainder
+  for one manual paste; already dispatched blocks are excluded. A clipboard write
+  failure is reported explicitly and cannot guarantee this fallback.
+- Switching windows/applications does not stop recording or decoding. Escape
+  drops pending retries; stale completions cannot restore them. The overlay stays
+  nonactivating. Keyboard dispatch is not proof that an arbitrary editor accepted
+  text: silent rejection and field/caret changes inside a target are not detected.
+  Partial Windows injection is ambiguous and stops with recovery instead of
+  risking duplicate insertion through automatic retry. Native focus/paste and
+  visual acceptance remain device checks; deterministic/native-worker tests do
+  not prove them.
 - Statistics describe successful nonempty native decode calls, including preview
   and finalization work. Audio seconds can include the same speech in both passes;
   they represent processed audio rather than unique recording duration. Reused
@@ -92,6 +120,14 @@
   and after saving a different model, without a confirmation prompt. A retry after
   failure or cancellation also requires no confirmation; errors are still reported.
   File-only mode remains offline, and builds and Settings-only mode do not download.
+- Windows application ZIPs contain the host and its immediate dependencies. Initial
+  preparation also obtains verified inference runtimes for the saved model/device:
+  CPU needs base; Whisper CUDA adds cuBLAS; Parakeet CUDA adds its ONNX CUDA/cuDNN
+  extension. Saving a different device invalidates preparation at idle. Settings-only
+  and file-only modes do not download runtimes. Cancellation/retry uses the existing
+  preparation controls; complete unchanged runtime packs survive application updates
+  in `data/`. No worker launches from a partial runtime, and CPU recovery reuses
+  an already verified compatible GPU set without a network operation.
 - Windows also offers `parakeet-tdt-0.6b-v3` (Parakeet TDT v3): pinned INT8 and FP32
   encoder/joint, external FP32 weights, vocabulary and NeMo frontend ONNX graphs.
   CPU uses INT8; CUDA-only uses FP32 and fails rather than switching to CPU.

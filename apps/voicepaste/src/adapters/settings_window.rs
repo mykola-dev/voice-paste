@@ -2,7 +2,7 @@
 //! This adapter submits drafts; it never saves files or changes the worker itself.
 use gpui_kit::component::{
     ActiveTheme, Colorize, Disableable, IndexPath, Selectable, TitleBar,
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonGroup, ButtonVariants},
     checkbox::Checkbox,
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -18,7 +18,9 @@ use gpui_kit::{
 use std::{cell::Cell, rc::Rc};
 #[cfg(all(test, target_os = "windows"))]
 use voicepaste_core::settings::HOTKEY_CHOICES;
-use voicepaste_core::settings::{Device, Hotkey, Language, Settings, SettingsPlatform};
+use voicepaste_core::settings::{
+    Device, Hotkey, Language, Settings, SettingsPlatform, TranscriptionMode,
+};
 use voicepaste_core::statistics::{Filter as StatisticsFilter, Summary as StatisticsSummary};
 
 type Choice = Entity<SelectState<SearchableVec<String>>>;
@@ -978,22 +980,38 @@ impl Render for SettingsView {
                         .border_y_1()
                         .border_color(cx.theme().border)
                         .child(settings_group({
-                            let live = self.draft.live_paste.unwrap_or_default().enabled;
+                            let mode = self.draft.live_paste.unwrap_or_default().mode();
                             let mut children = vec![
-                                Checkbox::new("live-paste")
-                                    .label("Live transcription")
-                                    .checked(live)
+                                div().child("Transcription mode").into_any_element(),
+                                ButtonGroup::new("transcription-mode")
+                                    .outline()
+                                    .children([
+                                        Button::new("mode-after-stop").label("After Stop").selected(mode == TranscriptionMode::AfterStop).flex_1(),
+                                        Button::new("mode-chunked").label("Chunked").accessibility_label("Transcribe chunks and paste once after Stop").selected(mode == TranscriptionMode::Chunked).flex_1(),
+                                        Button::new("mode-live").label("Live paste").selected(mode == TranscriptionMode::Live).flex_1(),
+                                    ])
                                     .disabled(self.busy)
-                                    .on_change(cx.listener(|this, value, _, cx| {
-                                        this.draft.live_paste.get_or_insert_default().enabled = *value;
+                                    .w_full()
+                                    .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                                        let mode = match selected.first() {
+                                            Some(0) => TranscriptionMode::AfterStop,
+                                            Some(1) => TranscriptionMode::Chunked,
+                                            Some(2) => TranscriptionMode::Live,
+                                            _ => return,
+                                        };
+                                        this.draft.live_paste.get_or_insert_default().set_mode(mode);
                                         cx.notify();
                                     }))
                                     .into_any_element(),
-                                hint("Paste finalized blocks while recording. Escape cancels pending text.", cx)
+                                hint(match mode {
+                                    TranscriptionMode::AfterStop => "Record first, then transcribe the full recording and paste once after Stop.",
+                                    TranscriptionMode::Chunked => "Transcribe chunks while recording, join all finalized text, then paste once after Stop. Clipboard stays unchanged until then.",
+                                    TranscriptionMode::Live => "Paste finalized blocks while recording. Return to the original window to insert pending text. Editors can silently reject paste; delivery cannot be guaranteed.",
+                                }, cx)
                                     .into_any_element(),
                             ];
-                            // Pause segmentation only exists in live mode; hide it instead of disabling.
-                            if live {
+                            // Both segmented modes share capture/finalization settings.
+                            if mode != TranscriptionMode::AfterStop {
                                 children.push(row("Phrase pause", div().flex().flex_col().gap_2()
                                     .child(Slider::new(&self.live_pause).accessibility_label("Phrase pause in milliseconds")
                                         .disabled(self.busy).w_full())

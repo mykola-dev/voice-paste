@@ -6,7 +6,8 @@ with CPU or Metal. See the [macOS beta guide](../../docs/macos-preview.md) for
 backend and qualification details. The following Windows-specific details do not
 claim macOS device qualification.
 Normal execution uses no Python/.NET interpreter or CUDA SDK. Only this process
-loads CT2/ONNX Runtime/cuBLAS. Host owns its pipes, deadlines and kill-on-close Job.
+loads CT2/ONNX Runtime/cuBLAS. Windows distributions download verified runtime packs
+on demand and launch the worker from a complete immutable application-local cache. Host owns its pipes, deadlines and kill-on-close Job.
 
 Parakeet TDT v3 uses ONNX Runtime CUDA FP32 or CPU INT8 in this same worker.
 Auto prefers CUDA, reports CPU fallback on initialization failure, and retains

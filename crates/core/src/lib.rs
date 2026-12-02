@@ -1,5 +1,6 @@
 pub mod models;
 pub mod phrases;
+pub mod runtime_assets;
 pub mod settings;
 pub mod waveform;
 

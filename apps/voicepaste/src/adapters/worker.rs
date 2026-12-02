@@ -81,7 +81,7 @@ impl Worker {
             .0
             .checked_add(1)
             .ok_or("Worker generation exhausted")?;
-        let mut process = Process::spawn(&self.storage.root)?;
+        let mut process = Process::spawn(&self.storage.root, settings)?;
         process.send(&Request::Initialize {
             version: VERSION,
             generation: self.generation,

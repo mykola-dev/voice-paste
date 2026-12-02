@@ -8,6 +8,20 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_READ, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
 };
 
+pub(in crate::adapters) fn reject_links(path: &Path) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    for ancestor in path.ancestors() {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(metadata) if metadata.file_attributes() & 0x400 != 0 => {
+                return Err("Refusing reparse point in runtime cache".into());
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.to_string()),
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::adapters) fn exclusive_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.share_mode(0);

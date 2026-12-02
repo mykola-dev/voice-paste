@@ -213,13 +213,25 @@ pub fn verify_archive(path: &Path) -> Result<()> {
         "Package root/version mismatch"
     );
     let inputs = native::inputs()?;
-    let required = [
-        "VoicePaste.exe".to_string(),
-        "runtime/voicepaste-stt-worker.exe".into(),
-    ]
-    .into_iter()
-    .chain(inputs.runtime_files.iter().map(|n| format!("runtime/{n}")))
-    .chain(inputs.host_files.iter().cloned());
+    // Historical full archives remain verifiable; new lightweight archives pin
+    // downloadable workers/libraries in a catalog covered by this manifest.
+    let lightweight = expected.contains_key("runtime-catalog.json");
+    let mut required = vec!["VoicePaste.exe".to_string()];
+    if lightweight {
+        let catalog: voicepaste_core::runtime_assets::Catalog =
+            serde_json::from_reader(zip.by_name(&format!("{prefix}runtime-catalog.json"))?)?;
+        catalog.validate().map_err(anyhow::Error::msg)?;
+        ensure!(
+            !expected
+                .keys()
+                .any(|name| name.starts_with("runtime/") || name.starts_with("data/")),
+            "Runtime payload leaked into lightweight ZIP"
+        );
+    } else {
+        required.push("runtime/voicepaste-stt-worker.exe".into());
+        required.extend(inputs.runtime_files.iter().map(|n| format!("runtime/{n}")));
+    }
+    required.extend(inputs.host_files.iter().cloned());
     for path in required {
         ensure!(
             expected.contains_key(&path.to_lowercase()),
@@ -421,21 +433,20 @@ pub fn package(
         &target.join("voicepaste.exe"),
         &payload.join("VoicePaste.exe"),
     )?;
+    let runtime_cache = crate::runtime_packs::directory(runner, release);
     files::copy(
-        &target.join("voicepaste-stt-worker.exe"),
-        &payload.join("runtime/voicepaste-stt-worker.exe"),
+        &runtime_cache.join("catalog.json"),
+        &payload.join("runtime-catalog.json"),
     )?;
-    for file in &inputs.runtime_files {
-        files::copy(
-            &native_source.join(file),
-            &payload.join("runtime").join(file),
-        )?;
-    }
     for file in &inputs.host_files {
         files::copy(&native_source.join(file), &payload.join(file))?;
     }
     for (source, destination) in [
         ("README.md", "README.md"),
+        (
+            "apps/stt-worker/THIRD_PARTY_NOTICES.md",
+            "notices/Worker-and-Dictation-MIT.md",
+        ),
         (
             "apps/voicepaste/assets/icon.png",
             "apps/voicepaste/assets/icon.png",
@@ -488,6 +499,7 @@ pub fn package(
         eprintln!("Updating portable folder...");
         let destination = build.join(profile);
         publish(&payload, &destination)?;
+        crate::runtime_packs::seed(runner, release, &destination)?;
         println!("Portable folder: {}", destination.display());
     } else {
         println!("--no-deploy: runnable folder build/{profile} was NOT updated.");
@@ -500,6 +512,16 @@ pub fn package(
         files::copy(&staged_zip, &packages.join(&archive_name))?;
         fs::write(packages.join(format!("{archive_name}.sha256")), checksum)?;
         println!("Archive: {}", packages.join(archive_name).display());
+        let catalog: voicepaste_core::runtime_assets::Catalog =
+            files::read_json(&runtime_cache.join("catalog.json"))?;
+        for pack in catalog.packs {
+            let file = &pack.archive.path;
+            files::copy(&runtime_cache.join(file), &packages.join(file))?;
+            fs::write(
+                packages.join(format!("{file}.sha256")),
+                format!("{}  {file}\n", pack.archive.sha256),
+            )?;
+        }
     }
     Ok(())
 }
@@ -654,6 +676,54 @@ mod tests {
         ] {
             assert!(!system_import(name));
         }
+    }
+
+    #[test]
+    fn lightweight_archive_pins_external_runtime_and_rejects_bundled_runtime_leaks() {
+        use voicepaste_core::{
+            models::Artifact,
+            runtime_assets::{Catalog, Pack},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let mut manifest = fixture(&source, "release");
+        fs::remove_dir_all(source.join("runtime")).unwrap();
+        let catalog = Catalog {
+            schema: 1,
+            release: "v2.0.0".into(),
+            packs: ["base", "cublas", "parakeet-cuda"]
+                .into_iter()
+                .map(|kind| Pack {
+                    kind: kind.into(),
+                    archive: Artifact {
+                        path: format!("{kind}.zip"),
+                        bytes: 1,
+                        sha256: "0".repeat(64),
+                    },
+                    files: vec![Artifact {
+                        path: if kind == "base" {
+                            "voicepaste-stt-worker.exe".into()
+                        } else {
+                            format!("{kind}.dll")
+                        },
+                        bytes: 1,
+                        sha256: "0".repeat(64),
+                    }],
+                })
+                .collect(),
+        };
+        files::write_json(&source.join("runtime-catalog.json"), &catalog).unwrap();
+        manifest.files = entries(&source).unwrap();
+        files::write_json(&source.join("manifest.json"), &manifest).unwrap();
+        let zip = temp.path().join("package.zip");
+        archive(&source, &zip, &manifest).unwrap();
+        verify_archive(&zip).unwrap();
+        fs::create_dir(source.join("runtime")).unwrap();
+        fs::write(source.join("runtime/stray.dll"), b"unexpected").unwrap();
+        manifest.files = entries(&source).unwrap();
+        files::write_json(&source.join("manifest.json"), &manifest).unwrap();
+        archive(&source, &zip, &manifest).unwrap();
+        assert!(verify_archive(&zip).is_err());
     }
 
     #[test]

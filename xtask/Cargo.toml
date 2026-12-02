@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+voicepaste-core = { path = "../crates/core" }
 anyhow = "=1.0.104"
 serde.workspace = true
 serde_json.workspace = true

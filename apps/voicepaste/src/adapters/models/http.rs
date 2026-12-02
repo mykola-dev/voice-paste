@@ -2,7 +2,7 @@
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub(super) use windows::Response;
+pub(crate) use windows::Response;
 
 fn validate_range(value: &str, offset: u64, total: u64) -> Result<(), String> {
     if value != format!("bytes {offset}-{}/{total}", total.saturating_sub(1)) {

@@ -2,6 +2,11 @@
 
 ## Пріоритети
 
+- **Live paste delivery (reopened):** користувач повторно повідомив про втрату
+  чанків після foreground/retry-захисту. Успішний SendInput не підтверджує прийняття
+  тексту редактором; причина конкретного випадку не встановлена. Режим Chunked
+  накопичує всі фіналізовані блоки без clipboard-змін до Stop і робить одну вставку.
+  Реальна надійність Live та native paste acceptance залишаються відкритими.
 - **Performance:** користувач повідомив про дуже повільне розпізнавання довгих
   записів. Потрібні порівняльні вимірювання Whisper/Parakeet на тому самому аудіо;
   додавання моделі саме по собі не закриває цей дефект.
@@ -97,8 +102,8 @@
 - [x] Детерміновані тести: поріг/короткі паузи, безперервна мова, Stop під час decode, cancel,
   queue pressure, restart worker, stale/out-of-order completion, focus change,
   paste failure і joining. Native CPU/CUDA перевірка з реальним PCM writer та
-  packaged worker підтвердила доставку першої фрази до Stop й одноразовий tail
-  після Stop; без clipboard/mic effects.
+  packaged worker підтвердила, що preview не вставляється, дві фрази фіналізуються
+  разом до Stop, tail після Stop вставляється один раз; без clipboard/mic effects.
 - [ ] Device acceptance: мікрофон, шум і тиха мова, реальні paste/focus/Escape,
   Settings на 175% і Apple Silicon. Виміряти latency після паузи, total time, peak RAM
   на однакових довгих EN/UK записах; device/paste/visual acceptance окремо.

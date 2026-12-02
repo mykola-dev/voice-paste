@@ -32,8 +32,8 @@ and pasted into the active app. Pause as long as you need: you decide when to st
 ## 🚀 Quick start: Windows
 
 1. Download the **Windows x64 ZIP** from [Releases](https://github.com/mykola-dev/voice-paste/releases).
-2. Extract it to a writable folder and run **`VoicePaste.exe`**. Keep `runtime/` alongside it.
-3. Allow the first model download to finish — internet is needed for setup.
+2. Extract the application ZIP (`VoicePaste-<version>-windows-x86_64.zip`) to a writable folder and run **`VoicePaste.exe`**.
+3. Allow initial preparation to finish: the app downloads the selected model and its verified inference runtime. CPU skips GPU libraries; Whisper skips the Parakeet CUDA extension.
 4. Focus your editor, chat or terminal. Press <kbd>ScrollLock</kbd>, speak,
    then press <kbd>ScrollLock</kbd> again to transcribe and paste.
 
@@ -47,26 +47,33 @@ It detects language automatically and downloads about 3.0 GiB of verified CPU/GP
 model files when selected and saved. Whisper beam size and
 initial prompts are preserved but inactive for Parakeet.
 
-**Live transcription** in Transcription is enabled by default. Phrases appear
-in the recording indicator as a preview; finalized blocks are pasted once.
-Finalization happens after about 20 seconds, before a block would exceed 30 seconds,
-or on Stop. Multiple phrases are decoded together for context; a single completed
-phrase is reused. Its checkbox enables or disables **Phrase pause**
-(default 600 ms) and **Silence threshold** (default -40 dBFS). Lower the threshold
-for quieter speech; raise it if background noise prevents pauses. This audio-level
-detector is separate from the model's optional Silero VAD. Stop finishes pending
-blocks; Escape cancels pending text, including while finishing. Already inserted
-text stays. Each paste restores the original target; switching windows does not
-stop recording. Turn the option off to paste once after Stop; an explicitly
-saved choice stays in effect.
+**Transcription mode** in Settings → Transcription offers three joined buttons:
+
+- **After Stop:** record first, then transcribe the full recording and paste once.
+- **Chunked:** transcribe chunks while recording, join all finalized text, then paste once after Stop. The clipboard stays unchanged until the complete text is ready.
+- **Live paste:** paste finalized blocks while recording. Keep the original window active; deferred blocks are combined for another attempt. Keyboard dispatch cannot confirm acceptance by every editor.
+
+Both chunked modes share context-preserving finalization: after about 20 seconds,
+before a span would exceed 30 seconds, or on Stop. Multiple phrases are decoded
+together; a single completed phrase is reused. **Phrase pause** (default 600 ms)
+and **Silence threshold** (default -40 dBFS) apply to both modes. Escape cancels
+pending text, including while finishing. Existing saved mode choices are preserved;
+Live paste remains the default. Use Chunked to avoid intermediate clipboard/paste
+operations and keep the complete transcript available for one manual paste if the
+final keyboard delivery fails (provided writing the clipboard succeeds).
 
 See [Changelog](CHANGELOG.md) for release notes.
 
 **Requirements:** Windows x64. The default GPU mode needs a compatible NVIDIA GPU
 and driver. To configure the device before loading a model, run `VoicePaste.exe --settings`.
 
-Your settings and models live in `data/` beside the app. Keep that folder when
-upgrading; quit the app before replacing files.
+Your settings, models and reusable inference runtimes live in `data/` beside the app.
+Keep that folder when upgrading; unchanged runtime versions are reused without another download.
+Quit the app before replacing files. First setup needs internet; prepared models and runtimes work offline.
+The separate **Inference runtimes** release holds optional setup assets; it is not
+the application download.
+For offline setup, put the matching runtime ZIPs listed in `runtime-catalog.json` into
+`data/runtimes/downloads/` before launch, and retain the selected model files.
 
 ## 🛠️ Build it yourself
 

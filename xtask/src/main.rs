@@ -5,6 +5,7 @@ mod native;
 mod package;
 mod process;
 mod release;
+mod runtime_packs;
 
 use anyhow::{Context, Result, bail, ensure};
 use process::Runner;
@@ -286,6 +287,25 @@ fn run() -> Result<()> {
     runner.env.insert(
         "CARGO_TARGET_DIR".into(),
         root.join(layout::TARGET).into_os_string(),
+    );
+    // Build the worker first: its exact bytes are pinned in the host's catalog.
+    eprintln!("Building inference worker and preparing immutable runtime packs...");
+    runner.cargo(
+        &[
+            "build",
+            "--locked",
+            "--package",
+            "voicepaste-stt-worker",
+            "--jobs",
+            "2",
+        ],
+        options.release,
+        options.offline,
+    )?;
+    let catalog = runtime_packs::prepare(&runner, &source, options.release)?;
+    runner.env.insert(
+        "VOICEPASTE_RUNTIME_CATALOG".into(),
+        catalog.into_os_string(),
     );
     if options.check || options.action == "check" {
         for action in ["fmt", "test", "clippy"] {

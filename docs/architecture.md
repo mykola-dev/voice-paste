@@ -20,8 +20,8 @@
   libraries. Normal use requires no Python or .NET.
 
 Windows worker composition also selects a Parakeet TDT v3 ONNX adapter using the
-pinned catalog identity. It uses dynamically loaded ONNX Runtime with packaged
-CUDA 12/cuDNN 9 runtime DLLs. CPU selects INT8 graphs, CUDA selects FP32 graphs;
+pinned catalog identity. It uses dynamically loaded ONNX Runtime with verified,
+on-demand CUDA 12/cuDNN 9 runtime DLLs. CPU selects INT8 graphs, CUDA selects FP32 graphs;
 Auto tries GPU first and reports CPU fallback on native initialization failure.
 CPU fallback of actual neural kernels is rejected using a startup execution profile;
 CPU shape operations and preprocessing are expected. The profile ends before user audio.
@@ -38,15 +38,27 @@ Optional live insertion remains in this same application: `core/phrases.rs` owns
 bounded RMS/dBFS pause segmentation; the existing resampling/audio writer writes
 the full recovery WAV and finalized disposable phrases. `application/live.rs`
 owns bounded ordering, preview/final result routing, one outstanding `ChunkId`,
-single-phrase result reuse, stop/drain, spacing and stale delivery rejection.
+single-phrase result reuse, stop/drain, spacing, deferred text retention/retry and
+stale delivery rejection. The paste port distinguishes dispatched events, safely
+deferred attempts (no paste keystroke posted), and ambiguous/fatal errors. One
+session-owned buffer retains at most 4 MiB of finalized UTF-8 text, retries on a
+new final and once after drain, and excludes already dispatched text.
+The same session supports Chunked delivery: finalized blocks stay in this buffer
+without any clipboard/input effect during recording, and one ordinary paste of
+the complete text runs after Stop/drain. Preview reuse, ordering, queue bounds,
+cancellation and stale-result rejection have the same owners in both modes.
+Settings derives the three-way mode from the legacy enabled flag and optional
+pasteOnStop flag; old saved choices and public defaults keep their behavior.
 `core/phrases/span.rs` owns the 20-second coverage/30-second PCM span rules;
 the writer materializes bounded jobs without ML in the host. Two slow previews
 signal the session-owned writer to stop pause cuts, retaining hard cuts and flush.
 Worker-native request/generation checks retain their owner;
 chunk identity is application metadata, not a second IPC protocol. The shared
 runtime routes completions, statistics and recovery. Both delivery modes share
-one paste port; platform adapters restore the original target and perform
-clipboard/input effects, without a separate foreground guard for live phrases. `State::Draining`
+one paste port; platform adapters perform clipboard/input effects. Live attempts
+require the original foreground target without activation; once-after-Stop
+delivery retains best-effort restoration. The adapters report dispatch, never
+claim arbitrary field acceptance; partial Windows injection is not safe to retry. `State::Draining`
 arms the existing session-tagged Escape path on both adapters while using the same
 shared busy overlay. No second UI, audio scenario, worker loop or OS branch exists.
 Preview text has one shared GPUI path, is session-scoped and bounded to 240 Unicode
@@ -318,8 +330,9 @@ native fields are private. `worker/transport.rs` shares bounded protocol respons
 decoding with a single sixteen-entry limit; overflow stops the producer without
 blocking and eventually disconnects after queued responses drain.
 
-Launch remains no-console, from `<exe-dir>/runtime/voicepaste-stt-worker.exe`, with
-runtime cwd and System32-only inherited DLL PATH. The child waits for Initialize;
+Launch remains no-console, from a verified compatible set under
+`<exe-dir>/data/runtimes/sets/`, with that set as cwd and System32-only inherited
+DLL PATH. The child waits for Initialize;
 job-assignment failure kills/waits only this owned child. The process owner is now
 established before fallible pipe/thread setup, closing a pre-existing partial-setup
 reaping gap. Normal release requests Shutdown, closes stdin, waits up to 500 ms
@@ -388,3 +401,25 @@ No additional shell interpreter, Python installation or legacy application suppl
 See the [worker prerequisites](../apps/stt-worker/README.md).
 Reproducible CUDA source builds, complete redistribution inventory and clean-machine
 qualification are still pending; a successful local build does not establish them.
+
+## Inference runtime provisioning
+
+The Windows host embeds a build-generated catalog pinning the exact worker and
+native artifact packs. `core/runtime_assets.rs` owns catalog validation and pack
+requirements by model/device; no native identity or I/O enters core. The existing
+model preparation job also prepares runtime assets before reporting readiness.
+`adapters/runtime_assets.rs` composes the shared integrity/publication primitives,
+model HTTP transfer and verification receipts with immutable ZIP packs. It owns
+cache writer locking, staged extraction and verified runtime-set publication;
+`worker/windows.rs` resolves a prepared compatible set and owns only native process
+effects. CPU recovery can reuse a GPU set's base files without network work during
+dictation. The shared runtime invalidates readiness when model or device changes.
+macOS keeps its existing bundled worker and shared model preparation lifecycle;
+there is no second UI/session coordinator or runtime-download state machine.
+
+Runtime caches are application-local personal installation state, preserved across
+host updates. Catalog hashes live inside the host; the adjacent JSON is an audit
+copy, not a remotely mutable source of executable trust. A stable `runtimes`
+release hosts immutable content-addressed packs, while cache identity excludes the
+host release tag so unchanged native versions survive application updates. See
+[native inputs](native-inputs.md) for packaging and acceptance boundaries.

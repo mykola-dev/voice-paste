@@ -40,7 +40,7 @@ pub(super) struct Process {
     readers: Vec<JoinHandle<()>>,
 }
 impl Process {
-    pub(super) fn spawn(_: &Path) -> Result<Self, String> {
+    pub(super) fn spawn(_: &Path, _: &voicepaste_core::settings::Settings) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let directory = exe.parent().ok_or("App executable has no parent")?;
         let mut child = Command::new(directory.join("voicepaste-stt-worker"))

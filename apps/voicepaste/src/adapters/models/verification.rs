@@ -3,7 +3,7 @@
 use crate::adapters::files;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
-use voicepaste_core::models::Model;
+use voicepaste_core::models::Artifact;
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct FileStamp {
@@ -15,16 +15,19 @@ struct FileStamp {
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
-pub(super) struct Receipt {
+pub(in crate::adapters) struct Receipt {
     version: u32,
     revision: String,
     files: Vec<FileStamp>,
 }
 
 impl Receipt {
-    pub(super) fn inspect(directory: &Path, model: &Model) -> Option<Self> {
-        let files = model
-            .files
+    pub(in crate::adapters) fn inspect(
+        directory: &Path,
+        revision: &str,
+        artifacts: &[Artifact],
+    ) -> Option<Self> {
+        let files = artifacts
             .iter()
             .map(|artifact| {
                 let metadata = fs::symlink_metadata(directory.join(&artifact.path)).ok()?;
@@ -43,18 +46,22 @@ impl Receipt {
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
             version: 1,
-            revision: model.revision.clone(),
+            revision: revision.into(),
             files,
         })
     }
 
-    pub(super) fn current(directory: &Path, model: &Model) -> bool {
+    pub(in crate::adapters) fn current(
+        directory: &Path,
+        revision: &str,
+        artifacts: &[Artifact],
+    ) -> bool {
         if !fs::symlink_metadata(directory.join(".verified.json"))
             .is_ok_and(|metadata| metadata.is_file())
         {
             return false;
         }
-        let Some(current) = Self::inspect(directory, model) else {
+        let Some(current) = Self::inspect(directory, revision, artifacts) else {
             return false;
         };
         fs::read(directory.join(".verified.json"))
@@ -63,9 +70,9 @@ impl Receipt {
             .is_some_and(|saved| saved == current)
     }
 
-    pub(super) fn save(&self, directory: &Path) -> Result<(), String> {
+    pub(in crate::adapters) fn save(&self, directory: &Path) -> Result<(), String> {
         use std::io::Write;
-        // Caller holds the exclusive model lock. A crash leaves only a cache
+        // Caller holds the exclusive artifact-cache lock. A crash leaves only a cache
         // miss; the receipt is published only after all pinned hashes passed.
         let temporary = directory.join(".verified.json.partial");
         if fs::symlink_metadata(&temporary).is_ok_and(|metadata| !metadata.is_file()) {

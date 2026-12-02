@@ -46,6 +46,9 @@ fn is_false(value: &bool) -> bool {
 #[serde(default, rename_all = "camelCase")]
 pub struct LivePasteSettings {
     pub enabled: bool,
+    /// Delivery for segmented capture; false preserves legacy live behavior.
+    #[serde(skip_serializing_if = "is_false")]
+    pub paste_on_stop: bool,
     pub pause_ms: u16,
     pub silence_dbfs: i16,
 }
@@ -53,12 +56,28 @@ impl Default for LivePasteSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            paste_on_stop: false,
             pause_ms: 600,
             silence_dbfs: -40,
         }
     }
 }
 impl LivePasteSettings {
+    pub fn mode(self) -> TranscriptionMode {
+        if !self.enabled {
+            TranscriptionMode::AfterStop
+        } else if self.paste_on_stop {
+            TranscriptionMode::Chunked
+        } else {
+            TranscriptionMode::Live
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: TranscriptionMode) {
+        self.enabled = mode != TranscriptionMode::AfterStop;
+        self.paste_on_stop = mode == TranscriptionMode::Chunked;
+    }
+
     pub fn validate(self) -> Result<(), String> {
         if !(200..=2000).contains(&self.pause_ms) {
             return Err("Live insertion pause must be 200..2000 ms".into());
@@ -68,6 +87,13 @@ impl LivePasteSettings {
         }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscriptionMode {
+    AfterStop,
+    Chunked,
+    Live,
 }
 
 /// Shared appearance intent; adapters choose native material support, never defaults.
@@ -397,6 +423,28 @@ impl Hotkey {
 mod tests {
     use super::*;
     #[test]
+    fn transcription_modes_preserve_legacy_choices_and_round_trip_with_prompts() {
+        let mut settings = Settings::initial().unwrap();
+        settings.custom_initial_prompt = "Збережений prompt 🙂".into();
+        assert_eq!(settings.live_paste.unwrap().mode(), TranscriptionMode::Live);
+        for mode in [
+            TranscriptionMode::AfterStop,
+            TranscriptionMode::Chunked,
+            TranscriptionMode::Live,
+        ] {
+            settings.live_paste.as_mut().unwrap().set_mode(mode);
+            let json = serde_json::to_string(&settings).unwrap();
+            let restored = Settings::from_json(&json).unwrap();
+            assert_eq!(restored, settings);
+            assert_eq!(restored.live_paste.unwrap().mode(), mode);
+            assert_eq!(restored.custom_initial_prompt, "Збережений prompt 🙂");
+        }
+        let old = Settings::from_json(r#"{"livePaste":{"enabled":false,"pauseMs":800}}"#).unwrap();
+        assert_eq!(old.live_paste.unwrap().mode(), TranscriptionMode::AfterStop);
+        assert_eq!(old.live_paste.unwrap().pause_ms, 800);
+        assert!(!serde_json::to_string(&old).unwrap().contains("pasteOnStop"));
+    }
+    #[test]
     fn live_options_default_on_validate_and_preserve_saved_choices_and_prompts() {
         let initial = Settings::initial().unwrap();
         assert_eq!(initial.live_paste, Some(LivePasteSettings::default()));
@@ -420,6 +468,7 @@ mod tests {
             enabled: true,
             pause_ms: 900,
             silence_dbfs: -48,
+            ..Default::default()
         });
         settings.validate().unwrap();
         assert_eq!(

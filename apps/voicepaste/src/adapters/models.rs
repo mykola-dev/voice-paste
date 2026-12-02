@@ -1,5 +1,5 @@
-mod http;
-mod verification;
+pub(crate) mod http;
+pub(crate) mod verification;
 #[cfg(target_os = "windows")]
 mod windows;
 use super::files;
@@ -45,15 +45,18 @@ pub(crate) type Preparation = Job;
 impl Job {
     pub fn start_with_download(
         root: PathBuf,
-        selected: &str,
+        settings: &voicepaste_core::settings::Settings,
         allow_network: bool,
     ) -> Result<Self, String> {
-        let model = voicepaste_core::models::find(selected)?;
+        let model = voicepaste_core::models::find(&settings.model)?;
+        let settings = settings.clone();
         let progress = Progress::cumulative(
             format!("Checking {}", model.name),
             model.files.iter().map(|f| f.bytes).sum(),
         );
         Self::spawn(progress, move |cancel, progress| {
+            super::runtime_assets::ensure(&root, &settings, allow_network, cancel, progress)?;
+            progress.phase(model.files.iter().map(|file| file.bytes).sum());
             ensure(&root, &model, cancel, progress, allow_network)
         })
     }
@@ -76,7 +79,7 @@ fn ensure(
         .truncate(false)
         .open(directory.join(".download.lock"))
         .map_err(|e| format!("Model preparation is locked or unwritable: {e}"))?;
-    if verification::Receipt::current(&directory, model) {
+    if verification::Receipt::current(&directory, &model.revision, &model.files) {
         progress.message(format!(
             "Using verified local {} (unchanged files)",
             model.name
@@ -103,67 +106,86 @@ fn ensure(
         } else {
             drop(candidate);
             let partial_path = directory.join(format!("{}.partial", artifact.path));
-            prepare_artifact(
+            let object = format!(
+                "/{}/resolve/{}/{}",
+                model.repository, model.revision, artifact.path
+            );
+            fetch_artifact(
                 (&partial_path, &final_path),
                 artifact,
+                ("huggingface.co", &object),
                 cancel,
                 allow_network,
-                |path| {
-                    files::exclusive_options()
-                        .read(true)
-                        .write(true)
-                        .create(true)
-                        .truncate(false)
-                        .open(path)
-                        .map_err(|e| e.to_string())
-                },
-                |partial, mut offset| {
-                    progress.message(format!("Downloading {}", model.name));
-                    progress.bytes(completed + offset);
-                    let object = format!(
-                        "/{}/resolve/{}/{}",
-                        model.repository, model.revision, artifact.path
-                    );
-                    check_cancel(cancel)?;
-                    progress.set_downloading(true);
-                    let mut response =
-                        http::Response::get("huggingface.co", 443, &object, true, offset)?;
-                    if response.status == 200 {
-                        offset = 0;
-                        partial.set_len(0).map_err(|e| e.to_string())?;
-                    } else if response.status != 206 {
-                        return Err(format!(
-                            "Download HTTP {} for {}",
-                            response.status, artifact.path
-                        ));
-                    }
-                    if response.status == 206 {
-                        response.validate_range(offset, artifact.bytes)?;
-                    }
-                    partial
-                        .seek(SeekFrom::Start(offset))
-                        .map_err(|e| e.to_string())?;
-                    transfer(&mut response, partial, offset, artifact, cancel, |bytes| {
-                        progress.bytes(completed + bytes);
-                    })?;
-                    progress.set_downloading(false);
-                    progress.message(format!("Verifying {} / {}", model.name, artifact.path));
-                    Ok(())
-                },
+                (progress, completed),
             )?;
             verified_files.push(files::stable_read(&final_path).map_err(|e| e.to_string())?);
         }
         completed += artifact.bytes;
         progress.bytes(completed);
     }
-    verification::Receipt::inspect(&directory, model)
+    verification::Receipt::inspect(&directory, &model.revision, &model.files)
         .ok_or("Model files changed during verification")?
         .save(&directory)?;
     progress.message(format!("Verified local {}", model.name));
     Ok(directory)
 }
 
-fn transfer(
+/// The same verified/resumable stream serves model and executable artifacts.
+pub(crate) fn fetch_artifact(
+    paths: (&Path, &Path),
+    artifact: &Artifact,
+    endpoint: (&str, &str),
+    cancel: &AtomicBool,
+    allow_network: bool,
+    progress: (&Progress, u64),
+) -> Result<(), String> {
+    let (progress, completed) = progress;
+    prepare_artifact(
+        paths,
+        artifact,
+        cancel,
+        allow_network,
+        |path| {
+            files::exclusive_options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+                .map_err(|e| e.to_string())
+        },
+        |partial, mut offset| {
+            progress.message(format!("Downloading {}", artifact.path));
+            progress.set_downloading(true);
+            let result = (|| {
+                let mut response = http::Response::get(endpoint.0, 443, endpoint.1, true, offset)?;
+                if response.status == 200 {
+                    offset = 0;
+                    partial.set_len(0).map_err(|e| e.to_string())?;
+                } else if response.status != 206 {
+                    return Err(format!(
+                        "Download HTTP {} for {}",
+                        response.status, artifact.path
+                    ));
+                }
+                if response.status == 206 {
+                    response.validate_range(offset, artifact.bytes)?;
+                }
+                partial
+                    .seek(SeekFrom::Start(offset))
+                    .map_err(|e| e.to_string())?;
+                transfer(&mut response, partial, offset, artifact, cancel, |bytes| {
+                    progress.bytes(completed + bytes)
+                })
+            })();
+            progress.set_downloading(false);
+            progress.message(format!("Verifying {}", artifact.path));
+            result
+        },
+    )
+}
+
+pub(crate) fn transfer(
     reader: &mut impl Read,
     writer: &mut impl Write,
     mut offset: u64,
@@ -236,19 +258,31 @@ mod tests {
         );
         assert_eq!(fs::read(target.join("model.bin")).unwrap(), bytes);
         assert!(!target.join("model.bin.partial").exists());
-        assert!(verification::Receipt::current(&target, &model));
+        assert!(verification::Receipt::current(
+            &target,
+            &model.revision,
+            &model.files
+        ));
         // An already-complete local model also succeeds offline.
         assert!(ensure(&root, &model, &cancelled, &progress, false).is_ok());
         assert!(!progress.downloading());
         // A same-size replacement and a changed pinned hash both invalidate.
         fs::write(target.join("model.bin"), vec![b'x'; bytes.len()]).unwrap();
-        assert!(!verification::Receipt::current(&target, &model));
+        assert!(!verification::Receipt::current(
+            &target,
+            &model.revision,
+            &model.files
+        ));
         assert!(ensure(&root, &model, &cancelled, &progress, false).is_err());
         fs::write(target.join("model.bin.partial"), bytes).unwrap();
         ensure(&root, &model, &cancelled, &progress, false).unwrap();
         let mut changed_manifest = model.clone();
         changed_manifest.files[0].sha256 = "different".into();
-        assert!(!verification::Receipt::current(&target, &changed_manifest));
+        assert!(!verification::Receipt::current(
+            &target,
+            &changed_manifest.revision,
+            &changed_manifest.files
+        ));
         fs::write(
             target.join("model.bin"),
             b"broken model preserved as backup",
@@ -265,9 +299,17 @@ mod tests {
             });
         assert!(backup_preserved);
         fs::write(target.join(".verified.json"), b"interrupted cache").unwrap();
-        assert!(!verification::Receipt::current(&target, &model));
+        assert!(!verification::Receipt::current(
+            &target,
+            &model.revision,
+            &model.files
+        ));
         ensure(&root, &model, &cancelled, &progress, false).unwrap();
-        assert!(verification::Receipt::current(&target, &model));
+        assert!(verification::Receipt::current(
+            &target,
+            &model.revision,
+            &model.files
+        ));
     }
     #[test]
     fn transfer_resumes_and_rejects_wrong_lengths_and_cancellation() {

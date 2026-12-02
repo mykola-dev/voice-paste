@@ -59,8 +59,11 @@ impl Process {
     pub(super) fn memory_status(process: Option<&Self>, ready: bool) -> String {
         crate::adapters::memory::status(process.map(Self::working_set).transpose(), ready)
     }
-    pub(super) fn spawn(root: &Path) -> Result<Self, String> {
-        let runtime = root.join("runtime");
+    pub(super) fn spawn(
+        root: &Path,
+        settings: &voicepaste_core::settings::Settings,
+    ) -> Result<Self, String> {
+        let runtime = crate::adapters::runtime_assets::local_path(root, settings)?;
         let job = Job::new()?;
         let mut child = Command::new(runtime.join("voicepaste-stt-worker.exe"))
             .current_dir(&runtime)
