@@ -71,11 +71,14 @@ jobs:
           if ! gh release view runtimes >/dev/null 2>&1; then
             gh release create runtimes --target "$GITHUB_SHA" --draft --latest=false --title "Inference runtimes" --notes "Verified inference runtime assets downloaded by VoicePaste when needed. Download the application from a versioned VoicePaste release."
           fi
+          # Draft releases are not returned by the release-by-tag endpoint.
+          runtime_release_id=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == "runtimes") | .id')
+          test -n "$runtime_release_id"
           for file in release-assets/VoicePaste-runtime-*.zip release-assets/VoicePaste-runtime-*.zip.sha256; do
             name=$(basename "$file")
             digest=$(sha256sum "$file" | cut -d ' ' -f 1)
             size=$(stat -c '%s' "$file")
-            existing_asset=$(gh api "repos/$GH_REPO/releases/tags/runtimes" --jq ".assets[] | select(.name == \"$name\") | [.size, .digest] | @tsv")
+            existing_asset=$(gh api "repos/$GH_REPO/releases/$runtime_release_id" --jq ".assets[] | select(.name == \"$name\") | [.size, .digest] | @tsv")
             if [ -n "$existing_asset" ]; then
               if [ "$existing_asset" != "$size"$'\t'"sha256:$digest" ]; then
                 echo "Refusing to replace an existing runtime asset: $name" >&2
