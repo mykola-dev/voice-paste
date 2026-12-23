@@ -2,7 +2,11 @@
 use super::{AudioCapture, Dictation, LiveChunk, LivePaste, Paste, Settings, Submission};
 use std::collections::VecDeque;
 use voicepaste_core::{ChunkId, SessionId, State};
-const QUEUE_LIMIT: usize = 8;
+// Jobs taken from capture per pump; also the capture adapter's own queue size.
+const CAPTURE_BATCH: usize = 8;
+// Jobs own files, not PCM, so a stalled or slow decoder must not end a healthy
+// recording. The bound only stops a decoder that never catches up.
+const BACKLOG_LIMIT: usize = 4096;
 // Bound retention even during an indefinitely unattended recording.
 const PENDING_TEXT_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -123,12 +127,12 @@ impl<A, T> Live<A, T> {
         chunks: impl IntoIterator<Item = LiveChunk<A>>,
     ) -> Result<(), String> {
         // Stop folds the bounded capture queue (8) plus resampler/finalization
-        // jobs (at most six) into this queue. It does not create more capacity
-        // while recording or reject work that already fitted both live stages.
+        // jobs (at most six) into this queue, without rejecting work that already
+        // fitted both live stages.
         let limit = if self.ended.is_some() {
-            QUEUE_LIMIT * 2 + 6
+            BACKLOG_LIMIT + CAPTURE_BATCH + 6
         } else {
-            QUEUE_LIMIT
+            BACKLOG_LIMIT
         };
         for chunk in chunks {
             if self.queue.len() >= limit {
@@ -218,7 +222,7 @@ impl<C: AudioCapture, T> Dictation<C, T> {
                     "Live capture was interrupted; pending insertion stopped".into(),
                 ));
             }
-            for _ in 0..QUEUE_LIMIT {
+            for _ in 0..CAPTURE_BATCH {
                 match self.capture.next_chunk(&mut active.recording) {
                     Some(Ok(chunk)) => {
                         if let Err(error) = live.enqueue([chunk]) {

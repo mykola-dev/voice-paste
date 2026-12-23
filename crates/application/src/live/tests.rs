@@ -425,10 +425,13 @@ fn uninserted_text_has_a_bound_without_truncating_previous_blocks() {
 }
 #[test]
 fn queue_overload_stays_bounded_and_stop_can_fold_both_accepted_queues() {
-    let jobs = (0..20).map(|_| final_job("speech")).collect();
+    let jobs = (0..BACKLOG_LIMIT + 2)
+        .map(|_| final_job("speech"))
+        .collect();
     let (mut app, _, mut paste) = setup(jobs, vec![]);
     let first = app.poll_live(&mut paste).unwrap().unwrap();
-    assert!(app.poll_live(&mut paste).unwrap().is_err());
+    let error = (0..=BACKLOG_LIMIT / CAPTURE_BATCH).find_map(|_| app.poll_live(&mut paste));
+    assert!(error.unwrap().is_err());
     assert_eq!(app.abort_live().unwrap().unwrap(), "original");
     assert!(!ack(&mut app, &first, "late", &mut paste).unwrap());
     let jobs = (0..8).map(|_| final_job("speech")).collect();
@@ -441,6 +444,30 @@ fn queue_overload_stays_bounded_and_stop_can_fold_both_accepted_queues() {
         ack(&mut app, &job.unwrap(), "next", &mut paste).unwrap();
     }
     assert_eq!(paste.text.len(), 16);
+    assert_eq!(app.state(), State::Idle);
+}
+#[test]
+fn stalled_decoder_keeps_recording_and_delivers_every_queued_phrase_in_order() {
+    use voicepaste_core::settings::TranscriptionMode;
+    let jobs = (0..100).map(|i| final_job(&i.to_string())).collect();
+    let (mut app, settings, mut paste) = setup_mode(jobs, vec![], TranscriptionMode::Chunked);
+    let mut job = app.poll_live(&mut paste).unwrap().unwrap();
+    // No decode result arrives while capture keeps producing phrases.
+    for _ in 0..50 {
+        assert!(app.poll_live(&mut paste).is_none());
+        assert_eq!(app.state(), State::Recording(job.session));
+    }
+    app.toggle(Duration::from_secs(1), &settings, 0).unwrap();
+    loop {
+        let text = job.audio.clone();
+        ack(&mut app, &job, &text, &mut paste).unwrap();
+        match app.poll_live(&mut paste) {
+            Some(next) => job = next.unwrap(),
+            None => break,
+        }
+    }
+    let expected: Vec<_> = (0..100).map(|i| i.to_string()).collect();
+    assert_eq!(paste.text, [expected.join(" ")]);
     assert_eq!(app.state(), State::Idle);
 }
 #[test]

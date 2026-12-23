@@ -12,6 +12,7 @@ fn shared_coordination_and_policies_do_not_import_native_apis() {
         ("shared multipart delivery", include_str!("model_parts.rs")),
         ("receipts", include_str!("models/verification.rs")),
         ("worker", include_str!("worker.rs")),
+        ("worker startup policy", include_str!("worker/startup.rs")),
         ("transport", include_str!("worker/transport.rs")),
         ("session", include_str!("platform/session.rs")),
         ("shared UI session", include_str!("ui_session.rs")),

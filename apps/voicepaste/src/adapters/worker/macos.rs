@@ -13,6 +13,11 @@ unsafe extern "C" {
     fn vp_process_resident_bytes(pid: i32) -> u64;
 }
 impl Process {
+    pub(super) fn memory_budget(
+        _: &voicepaste_core::settings::Settings,
+    ) -> Result<super::startup::MemoryBudget, String> {
+        Err("Discrete CUDA memory telemetry is unavailable for the Metal backend".into())
+    }
     pub(super) fn memory_status(process: Option<&Self>, ready: bool) -> String {
         fn mib(bytes: u64) -> String {
             if bytes == u64::MAX {

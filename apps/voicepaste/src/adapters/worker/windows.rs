@@ -13,6 +13,7 @@ use std::{
 };
 use voicepaste_protocol::{Request, Response};
 use windows_sys::Win32::{Foundation::*, System::JobObjects::*};
+mod gpu_memory;
 
 struct Job(HANDLE);
 impl Drop for Job {
@@ -56,6 +57,11 @@ pub(super) struct Process {
     readers: Vec<JoinHandle<()>>,
 }
 impl Process {
+    pub(super) fn memory_budget(
+        settings: &voicepaste_core::settings::Settings,
+    ) -> Result<super::startup::MemoryBudget, String> {
+        gpu_memory::budget(settings)
+    }
     pub(super) fn memory_status(process: Option<&Self>, ready: bool) -> String {
         crate::adapters::memory::status(process.map(Self::working_set).transpose(), ready)
     }

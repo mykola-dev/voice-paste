@@ -404,6 +404,18 @@ qualification are still pending; a successful local build does not establish the
 
 ## Inference runtime provisioning
 
+Before loading a new worker, the shared worker coordinator applies a consumer-owned
+memory snapshot to CUDA Auto admission. Windows reads free VRAM through the
+installed driver's system-directory NVML library, without creating a CUDA context,
+and supplies a pinned-backend weight/workspace/beam estimate. Ambiguous device
+mapping or unavailable telemetry leaves existing Auto recovery in place; CPU,
+CUDA-only and Metal choices are unchanged. This snapshot is advisory, not a
+reservation. The worker retains the requested Auto options as its reuse key while
+tracking the effective initial device separately, so CPU admission/recovery does
+not reload CUDA for subsequent chunks or mutate saved settings. A bounded one-slot
+notice reaches the shared session's existing nonactivating notification path;
+readiness does not duplicate a notice already delivered during CPU loading.
+
 The Windows host embeds a build-generated catalog pinning the exact worker and
 native artifact packs. `core/runtime_assets.rs` owns catalog validation and pack
 requirements by model/device; no native identity or I/O enters core. The existing

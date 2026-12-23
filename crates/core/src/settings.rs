@@ -46,7 +46,7 @@ fn is_false(value: &bool) -> bool {
 #[serde(default, rename_all = "camelCase")]
 pub struct LivePasteSettings {
     pub enabled: bool,
-    /// Delivery for segmented capture; false preserves legacy live behavior.
+    /// Delivery for segmented capture; omitted fields preserve saved live behavior.
     #[serde(skip_serializing_if = "is_false")]
     pub paste_on_stop: bool,
     pub pause_ms: u16,
@@ -426,7 +426,10 @@ mod tests {
     fn transcription_modes_preserve_legacy_choices_and_round_trip_with_prompts() {
         let mut settings = Settings::initial().unwrap();
         settings.custom_initial_prompt = "Збережений prompt 🙂".into();
-        assert_eq!(settings.live_paste.unwrap().mode(), TranscriptionMode::Live);
+        assert_eq!(
+            settings.live_paste.unwrap().mode(),
+            TranscriptionMode::Chunked
+        );
         for mode in [
             TranscriptionMode::AfterStop,
             TranscriptionMode::Chunked,
@@ -443,11 +446,16 @@ mod tests {
         assert_eq!(old.live_paste.unwrap().mode(), TranscriptionMode::AfterStop);
         assert_eq!(old.live_paste.unwrap().pause_ms, 800);
         assert!(!serde_json::to_string(&old).unwrap().contains("pasteOnStop"));
+        let old_live = Settings::from_json(r#"{"livePaste":{"enabled":true}}"#).unwrap();
+        assert_eq!(old_live.live_paste.unwrap().mode(), TranscriptionMode::Live);
     }
     #[test]
     fn live_options_default_on_validate_and_preserve_saved_choices_and_prompts() {
         let initial = Settings::initial().unwrap();
-        assert_eq!(initial.live_paste, Some(LivePasteSettings::default()));
+        assert_eq!(
+            initial.live_paste.unwrap().mode(),
+            TranscriptionMode::Chunked
+        );
         let mut legacy = serde_json::to_value(&initial).unwrap();
         legacy.as_object_mut().unwrap().remove("livePaste");
         legacy["customInitialPrompt"] = "Збережений prompt".into();

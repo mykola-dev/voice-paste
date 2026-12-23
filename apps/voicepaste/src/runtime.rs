@@ -229,6 +229,9 @@ impl Runtime {
                         }
                         Ok(Command::Cancel(id)) => {
                             let cancel_live = app.live_session() == Some(id);
+                            if preferences.current().debug_logging {
+                                storage.log(&format!("Cancelled by user; before {:?}", app.state()));
+                            }
                             if let Err(error) = app.cancel(id) {
                                 report(&storage, &sender, error);
                             }
@@ -366,14 +369,6 @@ impl Runtime {
                                     storage.log(&format!("Model loading statistics not recorded: {error}"));
                                 }
                                 storage.log(&format!("Native worker ready on {device}"));
-                                if preferences.current().device
-                                    == voicepaste_core::settings::Device::CudaAuto
-                                    && device == "cpu"
-                                {
-                                    let _ = sender.try_send(Event::Info(
-                                            "CUDA Auto is using CPU INT8".into(),
-                                    ));
-                                }
                             }
                             TranscriptionEvent::Completed {
                                 session,
@@ -435,6 +430,9 @@ impl Runtime {
                             }
                         }
                     }
+                    if let Some(notice) = worker.take_notice()
+                        && !reliable(&sender, Event::Info(notice), &thread_shutdown)
+                    { break; }
                     if !preferences.current().keep_in_memory && app.state() == State::Idle {
                         worker.release();
                     }

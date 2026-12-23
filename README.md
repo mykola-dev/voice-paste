@@ -58,11 +58,16 @@ before a span would exceed 30 seconds, or on Stop. Multiple phrases are decoded
 together; a single completed phrase is reused. **Phrase pause** (default 600 ms)
 and **Silence threshold** (default -40 dBFS) apply to both modes. Escape cancels
 pending text, including while finishing. Existing saved mode choices are preserved;
-Live paste remains the default. Use Chunked to avoid intermediate clipboard/paste
-operations and keep the complete transcript available for one manual paste if the
+Chunked is the default for new settings. It avoids intermediate clipboard/paste
+operations and keeps the complete transcript available for one manual paste if the
 final keyboard delivery fails (provided writing the clipboard succeeds).
 
 See [Changelog](CHANGELOG.md) for release notes.
+
+On Windows, CUDA Auto checks free GPU memory before loading a model. If memory
+is insufficient, it starts on CPU and shows a notification with the reason.
+CUDA-only keeps its strict device choice. The memory check is an estimate;
+unavailable telemetry retains normal CUDA Auto recovery.
 
 **Requirements:** Windows x64. The default GPU mode needs a compatible NVIDIA GPU
 and driver. To configure the device before loading a model, run `VoicePaste.exe --settings`.

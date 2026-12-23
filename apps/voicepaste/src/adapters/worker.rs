@@ -11,6 +11,7 @@ use voicepaste_core::{
     settings::{Device, Settings, TranscriptionOptions},
 };
 use voicepaste_protocol::{Generation, Request, RequestId, Response, VERSION};
+mod startup;
 mod transport;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -30,6 +31,9 @@ pub struct Worker {
     actual_device: String,
     statistics_filter: Option<voicepaste_core::statistics::Filter>,
     options: Option<TranscriptionOptions>,
+    initial_device: Option<Device>,
+    notice: Option<String>,
+    cpu_notice_sent: bool,
     model: String,
     pending: Option<(RequestId, Submission<AudioFile, FocusTarget>)>,
     recovery: Option<Submission<AudioFile, FocusTarget>>,
@@ -57,6 +61,9 @@ impl Worker {
             actual_device: String::new(),
             statistics_filter: None,
             options: None,
+            initial_device: None,
+            notice: None,
+            cpu_notice_sent: false,
             model: String::new(),
             pending: None,
             recovery: None,
@@ -66,6 +73,14 @@ impl Worker {
         }
     }
     fn initialize(&mut self, settings: &Settings) -> Result<(), String> {
+        self.initialize_with_memory_query(settings, Process::memory_budget)
+    }
+
+    fn initialize_with_memory_query(
+        &mut self,
+        settings: &Settings,
+        query: impl FnOnce(&Settings) -> Result<startup::MemoryBudget, String>,
+    ) -> Result<(), String> {
         let options = TranscriptionOptions::from(settings);
         if self.process.is_some()
             && self.options.as_ref() == Some(&options)
@@ -76,26 +91,45 @@ impl Worker {
         self.release();
         let model = super::models::local_path(&self.storage.root, &settings.model)?;
         let statistics_filter = super::models::filter(settings)?;
+        let memory = if options.device == Device::CudaAuto {
+            match query(settings) {
+                Ok(memory) => Some(memory),
+                Err(error) => {
+                    self.storage.log(&format!(
+                        "VRAM preflight unavailable; retaining CUDA Auto recovery: {error}"
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let (device, notice) = startup::select(options.device, memory);
+        let mut launch_settings = settings.clone();
+        launch_settings.device = device;
+        let mut launch_options = options.clone();
+        launch_options.device = device;
         self.generation.0 = self
             .generation
             .0
             .checked_add(1)
             .ok_or("Worker generation exhausted")?;
-        let mut process = Process::spawn(&self.storage.root, settings)?;
+        let mut process = Process::spawn(&self.storage.root, &launch_settings)?;
         process.send(&Request::Initialize {
             version: VERSION,
             generation: self.generation,
             model,
             audio_root: self.storage.temp.clone(),
-            options: options.clone(),
+            options: launch_options,
         })?;
-        let timeout = if options.device == Device::CudaAuto {
-            45
-        } else {
-            180
-        };
+        let timeout = if device == Device::CudaAuto { 45 } else { 180 };
         self.process = Some(process);
         self.options = Some(options);
+        self.initial_device = Some(device);
+        if let Some(message) = &notice {
+            self.storage.log(message);
+        }
+        self.notice = notice;
         self.model = settings.model.clone();
         self.statistics_filter = Some(statistics_filter);
         self.deadline = Some(Instant::now() + Duration::from_secs(timeout));
@@ -132,6 +166,8 @@ impl Worker {
     }
     fn can_retry_on_cpu(&self) -> bool {
         self.pending.is_some()
+            && self.cuda_failure.is_none()
+            && self.initial_device != Some(Device::Cpu)
             && self
                 .options
                 .as_ref()
@@ -152,6 +188,16 @@ impl Worker {
         // Keep the submission outside release() so it retains the original
         // target, settings, and WAV ownership.
         let result = self.initialize(&settings);
+        if result.is_ok() {
+            // Keep the caller's policy as the reuse key, not the retry's CPU
+            // override. Later chunks with the same Auto settings must reuse
+            // this worker rather than restart the failing CUDA backend.
+            self.options = Some(TranscriptionOptions::from(&pending.1.settings));
+            self.notice = Some(
+                "Using CPU: CUDA failed or stopped responding. Continuing transcription on CPU."
+                    .into(),
+            );
+        }
         self.pending = Some(pending);
         self.cuda_failure = Some(message);
         match result {
@@ -185,6 +231,14 @@ impl Worker {
 
     pub fn memory_status(&self) -> String {
         Process::memory_status(self.process.as_ref(), self.ready)
+    }
+
+    pub fn take_notice(&mut self) -> Option<String> {
+        let notice = self.notice.take();
+        if notice.is_some() {
+            self.cpu_notice_sent = true;
+        }
+        notice
     }
 
     pub fn take_recovery(&mut self) -> Option<Submission<AudioFile, FocusTarget>> {
@@ -303,6 +357,9 @@ impl Transcription<AudioFile, FocusTarget> for Worker {
         self.sent = false;
         self.deadline = None;
         self.cuda_failure = None;
+        self.initial_device = None;
+        self.notice = None;
+        self.cpu_notice_sent = false;
     }
 }
 
@@ -323,17 +380,30 @@ impl Worker {
                 {
                     return Some(self.failed("Invalid native worker readiness message".into()));
                 }
-                if !valid_device(self.options.as_ref().map(|o| o.device), &device)
-                    || (self
-                        .options
-                        .as_ref()
-                        .is_some_and(|o| o.device == voicepaste_core::settings::Device::CudaOnly)
-                        && device != "cuda")
+                if !valid_device(
+                    self.initial_device
+                        .or(self.options.as_ref().map(|o| o.device)),
+                    &device,
+                ) || (self
+                    .options
+                    .as_ref()
+                    .is_some_and(|o| o.device == voicepaste_core::settings::Device::CudaOnly)
+                    && device != "cuda")
                 {
                     return Some(self.failed("Native worker violated device policy".into()));
                 }
                 self.ready = true;
                 self.actual_device = device.clone();
+                if device == "cpu"
+                    && self
+                        .options
+                        .as_ref()
+                        .is_some_and(|options| options.device == Device::CudaAuto)
+                    && !self.cpu_notice_sent
+                    && self.notice.is_none()
+                {
+                    self.notice = Some("CUDA Auto is using CPU INT8".into());
+                }
                 self.deadline = None;
                 if let Err(error) = self.send_pending() {
                     return Some(self.failed(error));
@@ -497,6 +567,173 @@ mod tests {
         assert_eq!(recovery.audio.path, path);
         assert!(path.is_file());
         assert!(worker.poll().is_none());
+    }
+
+    #[test]
+    fn cpu_retry_initialization_cannot_recursively_retry_again() {
+        let mut fixture = Fixture::new();
+        fixture.pending();
+        let worker = &mut fixture.worker;
+        worker.options.as_mut().unwrap().device = Device::CudaAuto;
+        worker.ready = false;
+        worker.cuda_failure = Some("CUDA timed out".into());
+        assert!(!worker.can_retry_on_cpu());
+    }
+
+    #[test]
+    fn preflight_cpu_selection_cannot_retry_cuda_while_loading() {
+        let mut fixture = Fixture::new();
+        fixture.pending();
+        let worker = &mut fixture.worker;
+        worker.options.as_mut().unwrap().device = Device::CudaAuto;
+        worker.initial_device = Some(Device::Cpu);
+        worker.ready = false;
+        assert!(!worker.can_retry_on_cpu());
+    }
+
+    #[test]
+    fn cpu_notice_is_delivered_once_before_or_after_readiness_without_changing_auto() {
+        for announce_before_ready in [false, true] {
+            let mut fixture = Fixture::new();
+            let worker = &mut fixture.worker;
+            worker.options.as_mut().unwrap().device = Device::CudaAuto;
+            worker.initial_device = Some(Device::Cpu);
+            worker.notice = Some("Using CPU: not enough free GPU memory".into());
+            if announce_before_ready {
+                assert!(worker.take_notice().unwrap().contains("not enough"));
+            }
+            assert!(matches!(
+                worker.receive(Response::Ready {
+                    version: VERSION,
+                    generation: Generation(7),
+                    device: "cpu".into(),
+                    mels: 80,
+                    model_loading_us: 1,
+                }),
+                Some(TranscriptionEvent::Ready { .. })
+            ));
+            if !announce_before_ready {
+                assert!(worker.take_notice().unwrap().contains("not enough"));
+            }
+            assert!(worker.take_notice().is_none());
+            assert_eq!(worker.options.as_ref().unwrap().device, Device::CudaAuto);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires VOICEPASTE_LIVE_PACKAGE with prepared large-v3-turbo CPU runtime; no downloads"]
+    fn packaged_cpu_recovery_reuses_worker_for_subsequent_auto_chunks() {
+        check_packaged_cpu_reuse(false);
+    }
+
+    #[test]
+    #[ignore = "requires VOICEPASTE_LIVE_PACKAGE with prepared large-v3-turbo CPU runtime; no downloads"]
+    fn packaged_low_vram_starts_cpu_without_cuda_and_reuses_auto_worker() {
+        check_packaged_cpu_reuse(true);
+    }
+
+    fn check_packaged_cpu_reuse(preflight: bool) {
+        let root = PathBuf::from(std::env::var_os("VOICEPASTE_LIVE_PACKAGE").unwrap());
+        let mut settings = Settings::initial().unwrap();
+        settings.model = "large-v3-turbo".into();
+        settings.device = Device::CudaAuto;
+        let temp = root.join("data/temp");
+        let storage = Arc::new(Storage {
+            root,
+            temp: temp.clone(),
+            settings: settings.clone(),
+        });
+        let mut worker = Worker::new(storage);
+        let submission = |chunk| {
+            let (path, file) = crate::adapters::unique_audio::create(
+                &temp,
+                "cpu-recovery-test",
+                crate::adapters::files::private_options(),
+            )
+            .unwrap();
+            let mut wav = hound::WavWriter::new(
+                file,
+                hound::WavSpec {
+                    channels: 1,
+                    sample_rate: 16000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for _ in 0..1600 {
+                wav.write_sample(0i16).unwrap();
+            }
+            wav.finalize().unwrap();
+            Submission {
+                session: SessionId(1),
+                chunk: Some(voicepaste_core::ChunkId(chunk)),
+                audio: AudioFile { path },
+                settings: settings.clone(),
+                target: FocusTarget::current(),
+            }
+        };
+        if preflight {
+            // Inject only the memory snapshot; launch and IPC use real effects.
+            worker
+                .initialize_with_memory_query(&settings, |_| {
+                    Ok(startup::MemoryBudget {
+                        available: 0,
+                        required: 1,
+                    })
+                })
+                .unwrap();
+            assert_eq!(worker.initial_device, Some(Device::Cpu));
+            assert!(
+                worker
+                    .take_notice()
+                    .unwrap()
+                    .contains("not enough free GPU memory")
+            );
+            worker.submit(submission(1)).unwrap();
+        } else {
+            // Inject an eligible CUDA failure, then use a real packaged CPU
+            // worker. No GPU allocation or intentionally stalled native call.
+            worker.options = Some(TranscriptionOptions::from(&settings));
+            worker.actual_device = "cuda".into();
+            worker.ready = true;
+            worker.next_request = 1;
+            worker.pending = Some((RequestId(1), submission(1)));
+            if let Some(TranscriptionEvent::Failed { message, .. }) =
+                worker.retry_on_cpu("Injected CUDA timeout".into())
+            {
+                panic!("Cannot start packaged CPU recovery: {message}");
+            }
+        }
+        let recovered_generation = worker.generation;
+        for chunk in 1..=2 {
+            if chunk == 2 {
+                worker.submit(submission(chunk)).unwrap();
+                assert_eq!(worker.generation, recovered_generation);
+                assert!(worker.ready, "CPU worker must remain loaded between chunks");
+            }
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                assert!(Instant::now() < deadline, "CPU recovery test timed out");
+                match worker.poll() {
+                    Some(TranscriptionEvent::Ready { device, .. }) => assert_eq!(device, "cpu"),
+                    Some(TranscriptionEvent::Completed { chunk: actual, .. }) => {
+                        assert_eq!(actual, Some(voicepaste_core::ChunkId(chunk)));
+                        assert_eq!(worker.actual_device, "cpu");
+                        break;
+                    }
+                    Some(TranscriptionEvent::Failed { message, .. }) => panic!("{message}"),
+                    None => thread::sleep(Duration::from_millis(10)),
+                }
+            }
+        }
+        if preflight {
+            assert!(
+                worker.take_notice().is_none(),
+                "CPU notice must not repeat per chunk"
+            );
+        }
+        worker.release();
     }
 
     #[test]

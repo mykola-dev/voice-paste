@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-23
+
+### Improvements
+
+- Start CUDA Auto transcription on CPU when free GPU memory is insufficient for the model, and show a notification explaining the switch.
+- Default new installations to Chunked transcription with one combined paste after Stop, preserving saved mode choices.
+
+### Fixes
+
+- Keep recording when transcription stalls or falls behind under GPU load; queued phrases are transcribed once it recovers.
+- Keep using the CPU worker after CUDA Auto recovery instead of retrying the stalled GPU for every transcription chunk.
+
 ## [2.2.0] - 2026-12-02
 
 ### Features

@@ -8,6 +8,7 @@
   "enableVad": true,
   "livePaste": {
     "enabled": true,
+    "pasteOnStop": true,
     "pauseMs": 600,
     "silenceDbfs": -40
   },

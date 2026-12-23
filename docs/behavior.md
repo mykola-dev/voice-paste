@@ -33,7 +33,7 @@
   The session snapshots the mode and all options at Start. Legacy disabled
   settings select After Stop, legacy enabled/absent settings retain Live paste.
   The optional pasteOnStop field selects Chunked only when segmentation is enabled.
-  Public defaults and saved prompts remain unchanged.
+  New settings default to Chunked; existing saved modes and prompts remain unchanged.
 - Pause: 200–2000 ms, default 600 ms. Silence threshold: -70 to -15 dBFS, default
   -40 dBFS, measured as RMS of actual 16-kHz PCM in 20-ms frames (independent of
   overlay gain). It is an audio-level threshold, not Silero's speech probability.
@@ -54,9 +54,11 @@
   Paste each final once dispatched; never rewrite already inserted text or strip punctuation
   heuristically. This can delay the first paste; preview text is never pasted.
 - Capture continues during decoding. Finalized preview/final WAV jobs and reuse
-  markers share one FIFO and one native request in flight. Capture/application
-  queues each hold eight jobs. Stop can fold both queues and up to six bounded
-  resampler/finalization jobs into a drain queue capped at 22. Overload is a visible
+  markers share one FIFO and one native request in flight. The capture queue holds
+  eight jobs; the application backlog holds 4096 disk-backed jobs, so a stalled GPU
+  or slow CPU recovery delays text without ending the recording. Stop can fold both
+  queues and up to six bounded resampler/finalization jobs into the drain queue.
+  Exhausting the backlog is a visible
   error with recoverable original audio. The whole recording is never replayed
   automatically. `Draining` ignores toggles but accepts Escape.
 - After two consecutive preview decodes take longer than the input interval they
@@ -145,7 +147,16 @@
   the final five seconds when a cut is needed. All PCM is retained in order.
   Paste remains once after Stop. Live phrase insertion is a separate planned mode.
 - CPU stays CPU. On Windows, CUDA-only fails instead of silently falling back;
-  Auto mode may fall back on eligible errors and reports the actual device. On
+  CUDA Auto checks free dedicated GPU memory before loading a new worker. When
+  a single unambiguously selected NVIDIA GPU has insufficient free VRAM for the
+  pinned backend's conservative weight/workspace/beam estimate, it starts on CPU
+  immediately and sends one nonactivating notification with the reason. Saved
+  device/model settings are unchanged. Missing telemetry, device remapping or
+  ambiguous multi-GPU selection retains normal Auto recovery. The snapshot is
+  not a reservation; later allocation pressure still uses the existing recovery.
+  Auto mode may fall back on eligible errors and reports the actual device.
+  After CPU recovery, unchanged settings reuse that CPU worker across chunks
+  until it is released or the model/decoding settings change. On
   macOS, Metal-only fails rather than silently falling back to CPU.
 - Keep-in-memory retains/preloads the worker; disabling it releases after use.
   Settings/model changes apply at idle, never replace an active session's policy.
