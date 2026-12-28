@@ -10,6 +10,8 @@ pub(super) struct Profile {
     pub weight_path: Option<&'static str>,
     pub weight_description: &'static str,
     pub show_material_controls: bool,
+    /// Selectable GPU weight precision; whisper.cpp always uses full FP16.
+    pub show_quantization: bool,
 }
 
 #[cfg(target_os = "windows")]
@@ -21,6 +23,7 @@ pub(super) const CURRENT: Profile = Profile {
     weight_path: Some("model.bin"),
     weight_description: "",
     show_material_controls: true,
+    show_quantization: true,
 };
 
 #[cfg(target_os = "macos")]
@@ -32,6 +35,7 @@ pub(super) const CURRENT: Profile = Profile {
     weight_path: None,
     weight_description: " (full FP16 GGML)",
     show_material_controls: false,
+    show_quantization: false,
 };
 
 #[cfg(test)]

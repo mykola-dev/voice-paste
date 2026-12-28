@@ -73,14 +73,6 @@ impl Worker {
         }
     }
     fn initialize(&mut self, settings: &Settings) -> Result<(), String> {
-        self.initialize_with_memory_query(settings, Process::memory_budget)
-    }
-
-    fn initialize_with_memory_query(
-        &mut self,
-        settings: &Settings,
-        query: impl FnOnce(&Settings) -> Result<startup::MemoryBudget, String>,
-    ) -> Result<(), String> {
         let options = TranscriptionOptions::from(settings);
         if self.process.is_some()
             && self.options.as_ref() == Some(&options)
@@ -91,30 +83,24 @@ impl Worker {
         self.release();
         let model = super::models::local_path(&self.storage.root, &settings.model)?;
         let statistics_filter = super::models::filter(settings)?;
-        let memory = if options.device == Device::CudaAuto {
-            match query(settings) {
-                Ok(memory) => Some(memory),
-                Err(error) => {
-                    self.storage.log(&format!(
-                        "VRAM preflight unavailable; retaining CUDA Auto recovery: {error}"
-                    ));
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let (device, notice) = startup::select(options.device, memory);
-        let mut launch_settings = settings.clone();
-        launch_settings.device = device;
         let mut launch_options = options.clone();
-        launch_options.device = device;
+        // CPU and Parakeet have one fixed precision per device.
+        if matches!(options.device, Device::CudaAuto | Device::CudaOnly)
+            && settings.model != voicepaste_core::models::PARAKEET_ID
+        {
+            let (resolved, detail) =
+                startup::quantize(options.quantization, || Process::memory_budget(settings));
+            launch_options.quantization = resolved;
+            if let Some(detail) = detail {
+                self.storage.log(&detail);
+            }
+        }
         self.generation.0 = self
             .generation
             .0
             .checked_add(1)
             .ok_or("Worker generation exhausted")?;
-        let mut process = Process::spawn(&self.storage.root, &launch_settings)?;
+        let mut process = Process::spawn(&self.storage.root, settings)?;
         process.send(&Request::Initialize {
             version: VERSION,
             generation: self.generation,
@@ -122,14 +108,14 @@ impl Worker {
             audio_root: self.storage.temp.clone(),
             options: launch_options,
         })?;
-        let timeout = if device == Device::CudaAuto { 45 } else { 180 };
+        let timeout = if options.device == Device::CudaAuto {
+            45
+        } else {
+            180
+        };
         self.process = Some(process);
+        self.initial_device = Some(options.device);
         self.options = Some(options);
-        self.initial_device = Some(device);
-        if let Some(message) = &notice {
-            self.storage.log(message);
-        }
-        self.notice = notice;
         self.model = settings.model.clone();
         self.statistics_filter = Some(statistics_filter);
         self.deadline = Some(Instant::now() + Duration::from_secs(timeout));
@@ -581,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn preflight_cpu_selection_cannot_retry_cuda_while_loading() {
+    fn recovered_cpu_worker_cannot_retry_again_while_loading() {
         let mut fixture = Fixture::new();
         fixture.pending();
         let worker = &mut fixture.worker;
@@ -598,9 +584,9 @@ mod tests {
             let worker = &mut fixture.worker;
             worker.options.as_mut().unwrap().device = Device::CudaAuto;
             worker.initial_device = Some(Device::Cpu);
-            worker.notice = Some("Using CPU: not enough free GPU memory".into());
+            worker.notice = Some("Using CPU: CUDA failed".into());
             if announce_before_ready {
-                assert!(worker.take_notice().unwrap().contains("not enough"));
+                assert!(worker.take_notice().unwrap().contains("CUDA failed"));
             }
             assert!(matches!(
                 worker.receive(Response::Ready {
@@ -613,26 +599,17 @@ mod tests {
                 Some(TranscriptionEvent::Ready { .. })
             ));
             if !announce_before_ready {
-                assert!(worker.take_notice().unwrap().contains("not enough"));
+                assert!(worker.take_notice().unwrap().contains("CUDA failed"));
             }
             assert!(worker.take_notice().is_none());
             assert_eq!(worker.options.as_ref().unwrap().device, Device::CudaAuto);
         }
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     #[ignore = "requires VOICEPASTE_LIVE_PACKAGE with prepared large-v3-turbo CPU runtime; no downloads"]
     fn packaged_cpu_recovery_reuses_worker_for_subsequent_auto_chunks() {
-        check_packaged_cpu_reuse(false);
-    }
-
-    #[test]
-    #[ignore = "requires VOICEPASTE_LIVE_PACKAGE with prepared large-v3-turbo CPU runtime; no downloads"]
-    fn packaged_low_vram_starts_cpu_without_cuda_and_reuses_auto_worker() {
-        check_packaged_cpu_reuse(true);
-    }
-
-    fn check_packaged_cpu_reuse(preflight: bool) {
         let root = PathBuf::from(std::env::var_os("VOICEPASTE_LIVE_PACKAGE").unwrap());
         let mut settings = Settings::initial().unwrap();
         settings.model = "large-v3-turbo".into();
@@ -673,37 +650,17 @@ mod tests {
                 target: FocusTarget::current(),
             }
         };
-        if preflight {
-            // Inject only the memory snapshot; launch and IPC use real effects.
-            worker
-                .initialize_with_memory_query(&settings, |_| {
-                    Ok(startup::MemoryBudget {
-                        available: 0,
-                        required: 1,
-                    })
-                })
-                .unwrap();
-            assert_eq!(worker.initial_device, Some(Device::Cpu));
-            assert!(
-                worker
-                    .take_notice()
-                    .unwrap()
-                    .contains("not enough free GPU memory")
-            );
-            worker.submit(submission(1)).unwrap();
-        } else {
-            // Inject an eligible CUDA failure, then use a real packaged CPU
-            // worker. No GPU allocation or intentionally stalled native call.
-            worker.options = Some(TranscriptionOptions::from(&settings));
-            worker.actual_device = "cuda".into();
-            worker.ready = true;
-            worker.next_request = 1;
-            worker.pending = Some((RequestId(1), submission(1)));
-            if let Some(TranscriptionEvent::Failed { message, .. }) =
-                worker.retry_on_cpu("Injected CUDA timeout".into())
-            {
-                panic!("Cannot start packaged CPU recovery: {message}");
-            }
+        // Inject an eligible CUDA failure, then use a real packaged CPU
+        // worker. No GPU allocation or intentionally stalled native call.
+        worker.options = Some(TranscriptionOptions::from(&settings));
+        worker.actual_device = "cuda".into();
+        worker.ready = true;
+        worker.next_request = 1;
+        worker.pending = Some((RequestId(1), submission(1)));
+        if let Some(TranscriptionEvent::Failed { message, .. }) =
+            worker.retry_on_cpu("Injected CUDA timeout".into())
+        {
+            panic!("Cannot start packaged CPU recovery: {message}");
         }
         let recovered_generation = worker.generation;
         for chunk in 1..=2 {
@@ -726,12 +683,6 @@ mod tests {
                     None => thread::sleep(Duration::from_millis(10)),
                 }
             }
-        }
-        if preflight {
-            assert!(
-                worker.take_notice().is_none(),
-                "CPU notice must not repeat per chunk"
-            );
         }
         worker.release();
     }

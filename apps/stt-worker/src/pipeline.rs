@@ -8,7 +8,7 @@ use crate::{
 use flate2::{Compression, write::ZlibEncoder};
 use std::{collections::BTreeSet, io::Write, path::Path};
 use tokenizers::Tokenizer;
-use voicepaste_core::settings::{Language, TranscriptionOptions};
+use voicepaste_core::settings::{Language, Quantization, TranscriptionOptions};
 use voicepaste_core::statistics::Measurement;
 
 pub struct Pipeline {
@@ -44,7 +44,12 @@ impl Pipeline {
             None
         };
         let loading_started = std::time::Instant::now();
-        let engine = Engine::open(model, options.device)?;
+        let engine = Engine::open(
+            model,
+            options.device,
+            // An unresolved Auto takes the smaller footprint.
+            options.quantization != Quantization::Off,
+        )?;
         let model_loading_us = elapsed_us(loading_started)?;
         Ok(Self {
             engine,

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Features
+
+- Add a Quantization setting (Off, Auto, Always) for Whisper on NVIDIA GPUs: smaller INT8 weights keep dictation responsive next to games, and Auto uses them only when free GPU memory is low.
+
+### Fixes
+
+- Keep CUDA Auto on the GPU when free video memory is low instead of switching straight to CPU.
+
 ## [2.2.2] - 2026-12-23
 
 ### Improvements

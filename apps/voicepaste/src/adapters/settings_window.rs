@@ -19,7 +19,7 @@ use std::{cell::Cell, rc::Rc};
 #[cfg(all(test, target_os = "windows"))]
 use voicepaste_core::settings::HOTKEY_CHOICES;
 use voicepaste_core::settings::{
-    Device, Hotkey, Language, Settings, SettingsPlatform, TranscriptionMode,
+    Device, Hotkey, Language, Quantization, Settings, SettingsPlatform, TranscriptionMode,
 };
 use voicepaste_core::statistics::{Filter as StatisticsFilter, Summary as StatisticsSummary};
 
@@ -829,6 +829,74 @@ fn phase_time(average_ms: Option<f64>) -> String {
     )
 }
 
+impl SettingsView {
+    fn quantization_row(
+        &self,
+        device: usize,
+        parakeet: bool,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let choice = self.draft.quantization;
+        let cpu = PLATFORM
+            .devices()
+            .get(device)
+            .is_some_and(|(_, value)| *value == Device::Cpu);
+        let choices = [
+            ("quantization-off", "Off", Quantization::Off),
+            ("quantization-auto", "Auto", Quantization::Auto),
+            ("quantization-always", "Always", Quantization::Always),
+        ];
+        let description = if parakeet {
+            "Whisper on GPU only. Parakeet uses a fixed precision."
+        } else if cpu {
+            "GPU only. CPU always uses INT8 weights."
+        } else {
+            match choice {
+                Quantization::Off => {
+                    "Full FP16 weights: loads faster, but can stall when a game fills GPU memory."
+                }
+                Quantization::Auto => {
+                    "Checks free GPU memory each time the model loads: full weights if they fit, INT8 if not."
+                }
+                Quantization::Always => {
+                    "INT8 weights: about half the GPU memory, slightly slower to load; wording may differ slightly."
+                }
+            }
+        };
+        row(
+            "Quantization",
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    ButtonGroup::new("quantization")
+                        .outline()
+                        .children(choices.map(|(id, label, value)| {
+                            Button::new(id)
+                                .label(label)
+                                .selected(choice == value)
+                                .flex_1()
+                        }))
+                        .disabled(self.busy || parakeet || cpu)
+                        .w_full()
+                        .on_click(cx.listener(move |this, selected: &Vec<usize>, _, cx| {
+                            if let Some((_, _, value)) =
+                                selected.first().and_then(|index| choices.get(*index))
+                            {
+                                this.draft.quantization = *value;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(hint(description, cx)),
+            narrow,
+        )
+        .into_any_element()
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model_size = model_size_label(&self.status_model);
@@ -878,8 +946,8 @@ impl Render for SettingsView {
             ],
             SettingsPage::Transcription => {
                 vec![
-                    settings_group(
-                        vec![
+                    settings_group({
+                        let mut rows = vec![
                     row(
                         "Model",
                         div()
@@ -912,7 +980,7 @@ impl Render for SettingsView {
                             .child(Select::new(&self.device).w_full().disabled(self.busy))
                             .child(hint(
                                 if parakeet { "Auto prefers GPU; falls back to CPU if unavailable." } else { match PLATFORM.devices().get(device).map(|(_, value)| value) {
-                                    Some(Device::CudaAuto) => "Prefer CUDA FP16; report CPU INT8 fallback.",
+                                    Some(Device::CudaAuto) => "Prefer CUDA; report CPU INT8 fallback.",
                                     Some(Device::CudaOnly) => "Requires NVIDIA CUDA; no CPU fallback.",
                                     Some(Device::MetalOnly) => "Requires Apple Metal; CPU fallback is forbidden.",
                                     _ => PROFILE.cpu_hint,
@@ -973,8 +1041,12 @@ impl Render for SettingsView {
                             cx.notify();
                         }))
                         .into_any_element(),
-                ],
-                    )
+                ];
+                        if PROFILE.show_quantization {
+                            rows.insert(2, self.quantization_row(device, parakeet, narrow, cx));
+                        }
+                        rows
+                    })
                     .into_any_element(),
                     div()
                         .border_y_1()

@@ -4,6 +4,7 @@
   "pasteShortcut": "shiftInsert",
   "model": "large-v2",
   "device": "cudaOnly",
+  "quantization": "auto",
   "languageMode": "ua",
   "enableVad": true,
   "livePaste": {

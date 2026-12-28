@@ -1,29 +1,42 @@
-//! Consumer-owned memory snapshot and device decision; no native APIs.
-use voicepaste_core::settings::Device;
+//! Consumer-owned memory snapshot and weight-precision decision; no native APIs.
+use voicepaste_core::settings::Quantization;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct MemoryBudget {
     pub available: u64,
-    /// Backend estimate including weights, workspaces and allocation headroom.
+    /// Estimate for full FP16 weights, workspaces and allocation headroom.
     pub required: u64,
 }
 
-pub(super) fn select(requested: Device, memory: Option<MemoryBudget>) -> (Device, Option<String>) {
-    if requested == Device::CudaAuto
-        && let Some(memory) = memory
-        && memory.available < memory.required
-    {
-        let gib = 1024.0 * 1024.0 * 1024.0;
-        return (
-            Device::Cpu,
-            Some(format!(
-                "Using CPU: not enough free GPU memory ({:.1} GiB available; about {:.1} GiB needed).",
-                memory.available as f64 / gib,
-                memory.required as f64 / gib,
-            )),
-        );
+/// Resolve Auto once per model load. Low memory never moves work to the CPU:
+/// it only selects smaller weights, as does unavailable telemetry.
+pub(super) fn quantize(
+    choice: Quantization,
+    query: impl FnOnce() -> Result<MemoryBudget, String>,
+) -> (Quantization, Option<String>) {
+    if choice != Quantization::Auto {
+        return (choice, None);
     }
-    (requested, None)
+    match query() {
+        Ok(memory) => {
+            let resolved = if memory.available >= memory.required {
+                Quantization::Off
+            } else {
+                Quantization::Always
+            };
+            let mib = 1024 * 1024;
+            let detail = format!(
+                "Auto quantization: {resolved:?} ({} MiB GPU memory free, full precision needs about {} MiB)",
+                memory.available / mib,
+                memory.required / mib
+            );
+            (resolved, Some(detail))
+        }
+        Err(error) => (
+            Quantization::Always,
+            Some(format!("Auto quantization: Always ({error})")),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -31,25 +44,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn insufficient_memory_changes_only_auto_and_reports_why() {
-        let low = Some(MemoryBudget {
-            available: 1,
-            required: 2,
-        });
-        let (device, notice) = select(Device::CudaAuto, low);
-        assert_eq!(device, Device::Cpu);
-        assert!(notice.unwrap().contains("not enough free GPU memory"));
-        for device in [Device::CudaOnly, Device::Cpu, Device::MetalOnly] {
-            assert_eq!(select(device, low), (device, None));
-        }
-        for memory in [
-            None,
-            Some(MemoryBudget {
-                available: 2,
+    fn auto_uses_full_precision_only_with_known_sufficient_memory() {
+        for (available, expected) in [(1, Quantization::Always), (2, Quantization::Off)] {
+            let memory = MemoryBudget {
+                available,
                 required: 2,
-            }),
-        ] {
-            assert_eq!(select(Device::CudaAuto, memory), (Device::CudaAuto, None));
+            };
+            assert_eq!(quantize(Quantization::Auto, || Ok(memory)).0, expected);
+        }
+        let unknown = quantize(Quantization::Auto, || Err("no telemetry".into()));
+        assert_eq!(unknown.0, Quantization::Always);
+        assert!(unknown.1.unwrap().contains("no telemetry"));
+    }
+
+    #[test]
+    fn explicit_choices_never_query_memory() {
+        for choice in [Quantization::Off, Quantization::Always] {
+            assert_eq!(
+                quantize(choice, || panic!("explicit choice queried memory")),
+                (choice, None)
+            );
         }
     }
 }

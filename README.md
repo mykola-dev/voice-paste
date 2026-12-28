@@ -64,10 +64,13 @@ final keyboard delivery fails (provided writing the clipboard succeeds).
 
 See [Changelog](CHANGELOG.md) for release notes.
 
-On Windows, CUDA Auto checks free GPU memory before loading a model. If memory
-is insufficient, it starts on CPU and shows a notification with the reason.
-CUDA-only keeps its strict device choice. The memory check is an estimate;
-unavailable telemetry retains normal CUDA Auto recovery.
+On Windows, **Quantization** in Settings → Transcription controls Whisper's GPU weights:
+
+- **Off:** full FP16 weights. Loads faster, but can stall when a game fills GPU memory.
+- **Auto** (default): checks free GPU memory each time the model loads, and uses INT8 when full weights may not fit.
+- **Always:** INT8 weights, about half the GPU memory; wording may differ slightly.
+
+If CUDA still fails or stalls, CUDA Auto continues on CPU with a notification.
 
 **Requirements:** Windows x64. The default GPU mode needs a compatible NVIDIA GPU
 and driver. To configure the device before loading a model, run `VoicePaste.exe --settings`.

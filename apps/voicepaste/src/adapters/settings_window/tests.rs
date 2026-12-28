@@ -35,6 +35,35 @@ fn transcription_segments_preserve_draft_until_save(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+#[cfg(target_os = "windows")]
+#[gpui_kit::test]
+fn quantization_choice_stays_in_draft_until_save(cx: &mut TestAppContext) {
+    let settings = open(cx);
+    cx.update_window(settings.handle, |_, window, cx| {
+        settings
+            .view
+            .update(cx, |view, _| view.page = SettingsPage::Transcription);
+        assert_eq!(
+            settings.view.read(cx).draft.quantization,
+            Quantization::Auto
+        );
+        for (button, expected) in [
+            ("quantization-off", Quantization::Off),
+            ("quantization-auto", Quantization::Auto),
+            ("quantization-always", Quantization::Always),
+        ] {
+            window.render_frame(cx);
+            window.click(button, cx);
+            assert_eq!(settings.view.read(cx).draft.quantization, expected);
+            assert!(settings.take_save(cx).is_none());
+        }
+        window.render_frame(cx);
+        window.click("ok", cx);
+        let saved = settings.take_save(cx).unwrap();
+        assert_eq!(saved.quantization, Quantization::Always);
+    })
+    .unwrap();
+}
 #[gpui_kit::test]
 fn statistics_follow_draft_and_ignore_stale_results_without_saving(cx: &mut TestAppContext) {
     let settings = open(cx);

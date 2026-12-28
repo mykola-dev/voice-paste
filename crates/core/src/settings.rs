@@ -11,6 +11,8 @@ pub struct Settings {
     pub paste_shortcut: PasteShortcut,
     pub model: String,
     pub device: Device,
+    #[serde(default)]
+    pub quantization: Quantization,
     pub language_mode: Language,
     pub enable_vad: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,6 +183,16 @@ pub enum Device {
     MetalOnly,
 }
 
+/// Whisper GPU weight precision. The host resolves `Auto` when loading a model.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Quantization {
+    Off,
+    #[default]
+    Auto,
+    Always,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Language {
@@ -203,6 +215,7 @@ pub enum PasteShortcut {
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptionOptions {
     pub device: Device,
+    pub quantization: Quantization,
     pub language_mode: Language,
     pub enable_vad: bool,
     pub custom_initial_prompt: String,
@@ -213,6 +226,7 @@ impl From<&Settings> for TranscriptionOptions {
     fn from(settings: &Settings) -> Self {
         Self {
             device: settings.device,
+            quantization: settings.quantization,
             language_mode: settings.language_mode,
             enable_vad: settings.enable_vad,
             custom_initial_prompt: settings.custom_initial_prompt.clone(),
@@ -448,6 +462,18 @@ mod tests {
         assert!(!serde_json::to_string(&old).unwrap().contains("pasteOnStop"));
         let old_live = Settings::from_json(r#"{"livePaste":{"enabled":true}}"#).unwrap();
         assert_eq!(old_live.live_paste.unwrap().mode(), TranscriptionMode::Live);
+    }
+    #[test]
+    fn quantization_defaults_to_auto_for_old_settings_and_round_trips() {
+        let old = Settings::from_json(r#"{"model":"large-v3"}"#).unwrap();
+        assert_eq!(old.quantization, Quantization::Auto);
+        for choice in [Quantization::Off, Quantization::Auto, Quantization::Always] {
+            let mut settings = old.clone();
+            settings.quantization = choice;
+            let saved = serde_json::to_string(&settings).unwrap();
+            assert_eq!(Settings::from_json(&saved).unwrap().quantization, choice);
+            assert_eq!(TranscriptionOptions::from(&settings).quantization, choice);
+        }
     }
     #[test]
     fn live_options_default_on_validate_and_preserve_saved_choices_and_prompts() {

@@ -5,7 +5,7 @@ use std::{
 };
 use voicepaste_core::{SessionId, settings::TranscriptionOptions};
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const MAX_MESSAGE: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

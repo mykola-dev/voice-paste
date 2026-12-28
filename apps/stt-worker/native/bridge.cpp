@@ -16,26 +16,27 @@ int fail(char* error, size_t capacity, const char* message) noexcept {
     if (error && capacity) std::snprintf(error, capacity, "%s", message);
     return 1;
 }
-std::unique_ptr<models::Whisper> load(const char* path, bool gpu) {
+std::unique_ptr<models::Whisper> load(const char* path, bool gpu, bool quantized) {
     ReplicaPoolConfig config;
     config.num_threads_per_replica = 2;
     config.max_queued_batches = 1;
+    // INT8 weights roughly halve VRAM; computation stays FP16.
     return std::make_unique<models::Whisper>(path, gpu ? Device::CUDA : Device::CPU,
-        gpu ? ComputeType::FLOAT16 : ComputeType::INT8, std::vector<int>{0}, false, config);
+        !gpu ? ComputeType::INT8 : quantized ? ComputeType::INT8_FLOAT16 : ComputeType::FLOAT16, std::vector<int>{0}, false, config);
 }
 }
 
-extern "C" int vp_open(const char* path, int device, void** result, int* actual,
+extern "C" int vp_open(const char* path, int device, int quantized, void** result, int* actual,
                         size_t* mels, char* error, size_t capacity) noexcept {
     try {
         if (!path || !result || !actual || !mels || device < 0 || device > 2) throw std::runtime_error("Invalid engine parameters");
         set_log_level(LogLevel::Warning);
         auto engine = std::make_unique<Engine>();
         engine->device = device == 0 ? 0 : 1;
-        try { engine->model = load(path, device != 0); }
+        try { engine->model = load(path, device != 0, quantized != 0); }
         catch (const std::exception&) {
             if (device != 2) throw;
-            engine->model = load(path, false); engine->device = 0;
+            engine->model = load(path, false, false); engine->device = 0;
         }
         *mels = engine->model->n_mels(); *actual = engine->device;
         *result = engine.release(); return 0;

@@ -54,7 +54,7 @@ pub(super) fn budget(settings: &Settings) -> Result<MemoryBudget, String> {
     // NVML ordinals need not match CUDA ordinals. Only make a decision when
     // there is one NVIDIA device and no caller-provided CUDA device remapping.
     if std::env::var_os("CUDA_VISIBLE_DEVICES").is_some() {
-        return Err("VRAM preflight unavailable with CUDA_VISIBLE_DEVICES override".into());
+        return Err("GPU memory check unavailable with CUDA_VISIBLE_DEVICES override".into());
     }
     let required = required_bytes(settings)?;
     let name: Vec<u16> = "nvml.dll\0".encode_utf16().collect();
@@ -92,7 +92,7 @@ pub(super) fn budget(settings: &Settings) -> Result<MemoryBudget, String> {
         let mut devices = 0;
         checked(count(&mut devices))?;
         if devices != 1 {
-            return Err("VRAM preflight requires an unambiguous single NVIDIA device".into());
+            return Err("GPU memory check requires a single NVIDIA device".into());
         }
         let mut device = null_mut();
         checked(handle(0, &mut device))?;
@@ -109,50 +109,25 @@ pub(super) fn budget(settings: &Settings) -> Result<MemoryBudget, String> {
 }
 
 fn required_bytes(settings: &Settings) -> Result<u64, String> {
-    let model = voicepaste_core::models::find(&settings.model)?;
-    let parakeet = settings.model == voicepaste_core::models::PARAKEET_ID;
-    let weights: u64 = model
+    let weights = voicepaste_core::models::find(&settings.model)?
         .files
         .iter()
-        .filter(|file| {
-            if parakeet {
-                matches!(
-                    file.path.as_str(),
-                    "encoder-model.onnx"
-                        | "encoder-model.onnx.data"
-                        | "decoder_joint-model.onnx"
-                        | "nemo128.onnx"
-                )
-            } else {
-                file.path == "model.bin"
-            }
-        })
-        .map(|file| file.bytes)
-        .sum();
-    if weights == 0 {
-        return Err("No GPU memory estimate for this model".into());
-    }
-    // Conservative admission estimate for the pinned CT2 FP16 / ONNX FP32
-    // backends: model bytes + 1 GiB workspace/headroom, plus decoder beam buffers.
-    // This is not a reservation or an exact peak-memory guarantee.
+        .find(|file| file.path == "model.bin")
+        .ok_or("No GPU memory estimate for this model")?
+        .bytes;
+    // FP16 weights + 1 GiB workspace/headroom + decoder beam buffers. This is
+    // an estimate, not a reservation or an exact peak-memory guarantee.
     let mib = 1024 * 1024;
-    let decoder = if parakeet {
-        0
-    } else {
-        u64::from(settings.beam_size) * 64 * mib
-    };
-    Ok(weights + 1024 * mib + decoder)
+    Ok(weights + 1024 * mib + u64::from(settings.beam_size) * 64 * mib)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voicepaste_core::settings::Device;
 
     #[test]
-    fn estimates_follow_pinned_backend_weights_and_beam_without_changing_settings() {
+    fn estimate_follows_whisper_weights_and_beam() {
         let mut settings = Settings::initial().unwrap();
-        settings.device = Device::CudaAuto;
         settings.model = "large-v3-turbo".into();
         let turbo = required_bytes(&settings).unwrap();
         settings.model = "large-v3".into();
@@ -160,26 +135,12 @@ mod tests {
         assert!(large > turbo);
         settings.beam_size += 1;
         assert_eq!(required_bytes(&settings).unwrap() - large, 64 * 1024 * 1024);
-        settings.model = voicepaste_core::models::PARAKEET_ID.into();
-        let parakeet = required_bytes(&settings).unwrap();
-        assert!(parakeet > 1024 * 1024 * 1024);
-        settings.beam_size += 1;
-        assert_eq!(required_bytes(&settings).unwrap(), parakeet);
-        assert_eq!(settings.device, Device::CudaAuto);
     }
 
     #[test]
     #[ignore = "requires installed NVIDIA driver and a single GPU; read-only, no model allocation"]
     fn installed_driver_reports_memory_without_loading_a_model() {
-        let settings = Settings::initial().unwrap();
-        let started = std::time::Instant::now();
-        let memory = budget(&settings).unwrap();
-        eprintln!(
-            "VRAM preflight: {} MiB free / {} MiB estimated, query {:?}",
-            memory.available / 1048576,
-            memory.required / 1048576,
-            started.elapsed()
-        );
-        assert!(memory.required > 0);
+        let memory = budget(&Settings::initial().unwrap()).unwrap();
+        assert!(memory.available > 0 && memory.required > 0);
     }
 }

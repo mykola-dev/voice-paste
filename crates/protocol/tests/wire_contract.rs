@@ -2,23 +2,23 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use voicepaste_core::{
     SessionId,
-    settings::{Device, Language, TranscriptionOptions},
+    settings::{Device, Language, Quantization, TranscriptionOptions},
     statistics::Measurement,
 };
 use voicepaste_protocol::{Generation, Request, RequestId, Response, VERSION, read, write};
 
 // These fixtures pin JSON structure, not object key ordering or whitespace.
 const INITIALIZE: &str = r#"{
-    "type":"initialize", "version":3, "generation":17,
+    "type":"initialize", "version":4, "generation":17,
     "model":"models/large", "audio_root":"audio",
-    "options":{"device":"cudaAuto", "languageMode":"bilingual", "enableVad":true,
+    "options":{"device":"cudaAuto", "quantization":"always", "languageMode":"bilingual", "enableVad":true,
                "customInitialPrompt":"Привіт, 世界 🎙️", "beamSize":5}
 }"#;
 const TRANSCRIBE: &str = r#"{
     "type":"transcribe", "generation":17, "id":42, "session":99, "audio":"audio/clip.wav"
 }"#;
 const READY: &str = r#"{
-    "type":"ready", "version":3, "generation":17, "device":"cuda", "mels":128,
+    "type":"ready", "version":4, "generation":17, "device":"cuda", "mels":128,
     "model_loading_us":2500000
 }"#;
 const RESULT: &str = r#"{
@@ -48,6 +48,7 @@ fn initialize(device: Device, language_mode: Language) -> Request {
         audio_root: "audio".into(),
         options: TranscriptionOptions {
             device,
+            quantization: Quantization::Always,
             language_mode,
             enable_vad: true,
             custom_initial_prompt: "Привіт, 世界 🎙️".into(),
@@ -58,7 +59,7 @@ fn initialize(device: Device, language_mode: Language) -> Request {
 
 #[test]
 fn pinned_request_and_response_fixtures() {
-    assert_eq!(VERSION, 3);
+    assert_eq!(VERSION, 4);
     assert_fixture(
         &initialize(Device::CudaAuto, Language::Bilingual),
         INITIALIZE,

@@ -147,13 +147,10 @@
   the final five seconds when a cut is needed. All PCM is retained in order.
   Paste remains once after Stop. Live phrase insertion is a separate planned mode.
 - CPU stays CPU. On Windows, CUDA-only fails instead of silently falling back;
-  CUDA Auto checks free dedicated GPU memory before loading a new worker. When
-  a single unambiguously selected NVIDIA GPU has insufficient free VRAM for the
-  pinned backend's conservative weight/workspace/beam estimate, it starts on CPU
-  immediately and sends one nonactivating notification with the reason. Saved
-  device/model settings are unchanged. Missing telemetry, device remapping or
-  ambiguous multi-GPU selection retains normal Auto recovery. The snapshot is
-  not a reservation; later allocation pressure still uses the existing recovery.
+  Quantization (Windows, Whisper on CUDA) is Off, Auto or Always; new and existing
+  settings without the field use Auto. Auto compares free VRAM with an FP16 estimate
+  at each model load and uses INT8 when it is insufficient or unknown. A resident
+  model keeps its precision until reloaded. This check never selects the CPU.
   Auto mode may fall back on eligible errors and reports the actual device.
   After CPU recovery, unchanged settings reuse that CPU worker across chunks
   until it is released or the model/decoding settings change. On

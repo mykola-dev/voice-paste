@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn vp_open(
         path: *const c_char,
         device: i32,
+        quantized: i32,
         result: *mut *mut c_void,
         actual: *mut i32,
         mels: *mut usize,
@@ -81,7 +82,7 @@ fn checked(status: i32, error: &[c_char]) -> Result<(), String> {
 }
 
 impl Engine {
-    pub fn open(path: &Path, device: Device) -> Result<Self, String> {
+    pub fn open(path: &Path, device: Device, quantized: bool) -> Result<Self, String> {
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let path = CString::new(path.to_str().ok_or("Model path is not UTF-8")?)
             .map_err(|e| e.to_string())?;
@@ -102,6 +103,7 @@ impl Engine {
                 vp_open(
                     path.as_ptr(),
                     device,
+                    i32::from(quantized),
                     &mut pointer,
                     &mut actual,
                     &mut mels,
