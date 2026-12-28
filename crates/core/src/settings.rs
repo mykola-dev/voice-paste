@@ -265,7 +265,7 @@ impl Settings {
             settings.hotkey = "RightAlt".into();
             settings.paste_shortcut = PasteShortcut::CmdV;
             settings.device = Device::MetalOnly;
-            // TinyASR, the shared default, is not available on macOS.
+            // TinyASR has not been qualified on a Mac yet, so it is opt-in there.
             settings.model = "large-v2".into();
         }
         settings.validate_for(platform)?;
@@ -578,7 +578,10 @@ mod tests {
         let saved_whisper = Settings::from_json(r#"{"model":"large-v2"}"#).unwrap();
         assert_eq!(saved_whisper.model, "large-v2");
         let text = serde_json::to_string(&windows).unwrap();
-        assert!(Settings::from_json_for(&text, SettingsPlatform::Macos).is_err());
+        assert_eq!(
+            Settings::from_json_for(&text, SettingsPlatform::Macos).unwrap(),
+            windows
+        );
         let text = serde_json::to_string(&saved_whisper).unwrap();
         let imported = Settings::from_json_for(&text, SettingsPlatform::Macos).unwrap();
         assert_eq!(imported, saved_whisper);

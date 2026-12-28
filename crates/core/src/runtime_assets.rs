@@ -67,6 +67,7 @@ pub fn safe_path(value: &str) -> bool {
 }
 
 /// TinyASR's GPL engine has its own program, apart from proprietary GPU libraries.
+/// Names are Windows file names; macOS bundles the same programs without `.exe`.
 pub fn worker(model: &str) -> &'static str {
     if model == crate::models::TINYASR_ID {
         TINYASR_WORKER

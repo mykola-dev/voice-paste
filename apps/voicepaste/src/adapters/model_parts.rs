@@ -471,8 +471,7 @@ mod tests {
     #[test]
     fn embedded_mirrors_match_every_pinned_macos_artifact() {
         use voicepaste_core::{models, settings::SettingsPlatform};
-        for name in ["large-v2", "large-v3", "large-v3-turbo"] {
-            let model = models::find_for(name, SettingsPlatform::Macos).unwrap();
+        for model in models::catalog_for(SettingsPlatform::Macos).unwrap() {
             for artifact in model.files {
                 mirror(&artifact).unwrap();
             }

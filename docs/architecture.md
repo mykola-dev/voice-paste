@@ -35,7 +35,9 @@ which does not permit combining it with the CUDA and Intel libraries of the othe
 Both programs share the process loop, audio reading and transcript cleanup in
 `crates/worker`; `runtime_assets::worker` selects one by model. Packaging fails if the
 TinyASR program imports anything beyond Windows and the C runtime. `models::effective_device` is the single CPU-only rule used by options,
-runtime selection and statistics. The catalog entry is Windows-only for now. The engine
+runtime selection and statistics. Both platforms use the same
+pinned files; macOS bundles the program beside the Metal worker, and its bundle check allows only
+system libraries. The engine
 source is vendored unmodified in `crates/tinyasr_vendored` for its vocabulary biasing.
 
 Concrete adapters depend on inner contracts and are wired explicitly. Resource

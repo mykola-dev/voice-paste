@@ -58,10 +58,10 @@ jobs:
       - name: Build and package ad-hoc signed launch preview
         run: cargo xtask macos-preview --release
       - name: Lint macOS host
-        run: cargo clippy --locked -p voicepaste -p voicepaste-stt-worker --all-targets -- -D warnings
+        run: cargo clippy --locked -p voicepaste -p voicepaste-stt-worker -p voicepaste-tinyasr-worker --all-targets -- -D warnings
       - name: Test macOS host and worker contracts (no GUI interaction or model downloads)
         run: |
-          cargo test --locked -p voicepaste -p voicepaste-stt-worker --bins
+          cargo test --locked -p voicepaste -p voicepaste-stt-worker -p voicepaste-tinyasr-worker --bins
           xcrun clang -fobjc-arc -Wall -Wextra -Werror tests/macos-input-contract.m -framework AppKit -framework ApplicationServices -o build/cache/macos-input-contract
           build/cache/macos-input-contract
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

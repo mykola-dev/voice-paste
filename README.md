@@ -25,7 +25,7 @@ Press a hotkey, speak naturally, press it again — your words are transcribed
 and pasted into the active app. Pause as long as you need: you decide when to stop.
 
 - 🌍 English, Ukrainian and bilingual dictation.
-- ⚡ Local transcription: TinyASR on any Windows CPU, or Whisper with NVIDIA CUDA on Windows and Metal on Apple Silicon.
+- ⚡ Local transcription: TinyASR on CPU, or Whisper with NVIDIA CUDA on Windows and Metal on Apple Silicon.
 - 🫥 Lives in the system tray or menu bar; the recording overlay stays out of your way.
 - 📦 Portable Rust app. No Python or .NET installation.
 
@@ -47,7 +47,7 @@ It detects language automatically and downloads about 3.0 GiB of verified CPU/GP
 model files when selected and saved. Whisper beam size and
 initial prompts are preserved but inactive for Parakeet.
 
-**TinyASR** is the default model for new Windows installations: 37 MiB, CPU only. It needs one language per
+**TinyASR** is a 37 MiB CPU-only model for Windows and macOS, and the default for new Windows installations. It needs one language per
 recording or phrase: English and Ukrainian modes force it; Auto and bilingual modes
 detect it first. Use bilingual mode when dictating whole English phrases: forced
 Ukrainian can return no text for them. Beam size applies. The custom initial prompt works

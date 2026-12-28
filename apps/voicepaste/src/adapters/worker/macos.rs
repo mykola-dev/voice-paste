@@ -12,6 +12,9 @@ unsafe extern "C" {
     fn vp_host_resident_bytes() -> u64;
     fn vp_process_resident_bytes(pid: i32) -> u64;
 }
+fn program(model: &str) -> std::path::PathBuf {
+    Path::new(voicepaste_core::runtime_assets::worker(model)).with_extension("")
+}
 impl Process {
     pub(super) fn memory_budget(
         _: &voicepaste_core::settings::Settings,
@@ -45,16 +48,19 @@ pub(super) struct Process {
     readers: Vec<JoinHandle<()>>,
 }
 impl Process {
-    pub(super) fn spawn(_: &Path, _: &voicepaste_core::settings::Settings) -> Result<Self, String> {
+    pub(super) fn spawn(
+        _: &Path,
+        settings: &voicepaste_core::settings::Settings,
+    ) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let directory = exe.parent().ok_or("App executable has no parent")?;
-        let mut child = Command::new(directory.join("voicepaste-stt-worker"))
+        let mut child = Command::new(directory.join(program(&settings.model)))
             .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("Cannot launch bundled Metal worker: {e}"))?;
+            .map_err(|e| format!("Cannot launch bundled worker: {e}"))?;
         let (sender, responses) = mpsc::sync_channel(super::transport::RESPONSE_LIMIT);
         let stdin = child.stdin.take();
         let mut owner = Self {
@@ -67,13 +73,13 @@ impl Process {
         let mut stderr = owner.child.stderr.take().ok_or("Missing worker stderr")?;
         owner.readers.push(
             thread::Builder::new()
-                .name("metal-stdout".into())
+                .name("worker-stdout".into())
                 .spawn(move || super::transport::read_responses(BufReader::new(stdout), sender))
                 .map_err(|e| e.to_string())?,
         );
         owner.readers.push(
             thread::Builder::new()
-                .name("metal-stderr".into())
+                .name("worker-stderr".into())
                 .spawn(move || {
                     let mut buffer = [0; 4096];
                     while let Ok(n) = stderr.read(&mut buffer) {
@@ -113,5 +119,17 @@ impl Drop for Process {
         for reader in self.readers.drain(..) {
             let _ = reader.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use voicepaste_core::models::TINYASR_ID;
+
+    #[test]
+    fn each_model_uses_its_bundled_program_without_a_windows_extension() {
+        assert_eq!(program("large-v2"), Path::new("voicepaste-stt-worker"));
+        assert_eq!(program(TINYASR_ID), Path::new("voicepaste-tinyasr-worker"));
     }
 }

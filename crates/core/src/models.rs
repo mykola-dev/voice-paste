@@ -45,7 +45,10 @@ pub fn catalog_for(platform: crate::settings::SettingsPlatform) -> Result<Vec<Mo
     let catalog: Catalog =
         serde_json::from_str(include_str!("../assets/macos-model-artifacts.json"))
             .map_err(|e| e.to_string())?;
-    Ok(catalog.models)
+    // TinyASR files are identical on both platforms, so they are pinned once.
+    let mut models = catalog.models;
+    models.push(find(TINYASR_ID)?);
+    Ok(models)
 }
 pub fn find_for(name: &str, platform: crate::settings::SettingsPlatform) -> Result<Model, String> {
     catalog_for(platform)?
@@ -171,8 +174,11 @@ mod tests {
         );
     }
     #[test]
-    fn macos_catalog_has_only_full_size_pinned_ggml_models_and_independent_vad() {
-        let models = catalog_for(crate::settings::SettingsPlatform::Macos).unwrap();
+    fn macos_catalog_has_full_size_ggml_models_independent_vad_and_shared_tinyasr() {
+        let mut models = catalog_for(crate::settings::SettingsPlatform::Macos).unwrap();
+        let tinyasr = models.pop().unwrap();
+        assert_eq!(tinyasr.name, TINYASR_ID);
+        assert_eq!(tinyasr.revision, find(TINYASR_ID).unwrap().revision);
         assert_eq!(
             models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
             ["large-v2", "large-v3", "large-v3-turbo"]
