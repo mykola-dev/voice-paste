@@ -4,6 +4,8 @@ use anyhow::{Context, Result, ensure};
 use std::fs;
 
 const MINIMUM_OS: &str = "26.0";
+/// Separate programs: TinyASR's GPL engine must not share one with other engines.
+const WORKERS: [&str; 2] = ["voicepaste-stt-worker", "voicepaste-tinyasr-worker"];
 const PLIST: &str = include_str!("../macos/Info.plist");
 
 pub fn preview(runner: &mut Runner, release: bool, offline: bool) -> Result<()> {
@@ -71,18 +73,13 @@ pub fn preview(runner: &mut Runner, release: bool, offline: bool) -> Result<()> 
         release,
         offline,
     )?;
-    runner.cargo(
-        &[
-            "build",
-            "--locked",
-            "--package",
-            "voicepaste-stt-worker",
-            "--bin",
-            "voicepaste-stt-worker",
-        ],
-        release,
-        offline,
-    )?;
+    for worker in WORKERS {
+        runner.cargo(
+            &["build", "--locked", "--package", worker, "--bin", worker],
+            release,
+            offline,
+        )?;
+    }
 
     let stage = runner
         .root
@@ -135,28 +132,28 @@ pub fn preview(runner: &mut Runner, release: bool, offline: bool) -> Result<()> 
             .join("voicepaste"),
         &executable,
     )?;
-    let worker = contents.join("MacOS/voicepaste-stt-worker");
-    files::copy(
-        &runner
-            .root
-            .join(layout::TARGET)
-            .join(profile)
-            .join("voicepaste-stt-worker"),
-        &worker,
-    )?;
-    runner.run(
-        runner
-            .command("codesign")
-            .args(["--force", "--sign", "-", "--timestamp=none"])
-            .arg(&worker),
-    )?;
+    let mut binaries = vec![executable];
+    for name in WORKERS {
+        let worker = contents.join("MacOS").join(name);
+        files::copy(
+            &runner.root.join(layout::TARGET).join(profile).join(name),
+            &worker,
+        )?;
+        runner.run(
+            runner
+                .command("codesign")
+                .args(["--force", "--sign", "-", "--timestamp=none"])
+                .arg(&worker),
+        )?;
+        binaries.push(worker);
+    }
     fs::write(contents.join("Info.plist"), PLIST)?;
     let report = format!(
-        "VoicePaste macOS development build\nCommit: {sha}\nArchitecture: arm64\nMinimum macOS: {MINIMUM_OS}\nSigning: ad-hoc, NOT Developer ID signed, NOT notarized\nUI: GPUI Kit 0.8.1 / GPUI-pre 0.3.10\nShared dictation runtime, CPAL capture, Settings and statistics. Native menu, global single-key recording/Escape, nonactivating overlay and Cmd+V adapters.\nBundled whisper-rs 0.16.0 / whisper-rs-sys 0.15.0 worker, Metal-only or CPU; full-size pinned GGML large-v2, large-v3 and turbo plus Silero VAD. Models are NOT bundled or downloaded by builds.\nSelected model preparation can download automatically; Start retries after failure or cancellation without confirmation. Microphone access is requested on explicit Start; Accessibility is requested at startup and recording keys reconnect after access is granted.\nConfig: ~/Library/Application Support/VoicePaste/config.json. End-to-end hardware/permissions/paste/visual acceptance remains unperformed.\n"
+        "VoicePaste macOS development build\nCommit: {sha}\nArchitecture: arm64\nMinimum macOS: {MINIMUM_OS}\nSigning: ad-hoc, NOT Developer ID signed, NOT notarized\nUI: GPUI Kit 0.8.1 / GPUI-pre 0.3.10\nShared dictation runtime, CPAL capture, Settings and statistics. Native menu, global single-key recording/Escape, nonactivating overlay and Cmd+V adapters.\nBundled whisper-rs 0.16.0 / whisper-rs-sys 0.15.0 worker, Metal-only or CPU; full-size pinned GGML large-v2, large-v3 and turbo plus Silero VAD. Separate CPU-only TinyASR worker. Models are NOT bundled or downloaded by builds.\nSelected model preparation can download automatically; Start retries after failure or cancellation without confirmation. Microphone access is requested on explicit Start; Accessibility is requested at startup and recording keys reconnect after access is granted.\nConfig: ~/Library/Application Support/VoicePaste/config.json. End-to-end hardware/permissions/paste/visual acceptance remains unperformed.\n"
     );
     fs::write(contents.join("Resources/preview.txt"), &report)?;
     let mut linked = String::new();
-    for binary in [&executable, &worker] {
+    for binary in &binaries {
         let architectures = runner.output(runner.command("lipo").arg("-archs").arg(binary))?;
         ensure!(
             architectures.trim() == "arm64",

@@ -33,6 +33,9 @@ notarized**. macOS may block them. Do not disable security controls to launch a 
 - Full FP16 GGML large-v2, large-v3 and large-v3-turbo use separate pinned artifacts,
   never Windows CT2 files or silent smaller/quantized replacements. Model storage
   is `~/Library/Application Support/VoicePaste/data/models-ggml/`.
+- TinyASR is selectable and uses the same pinned files as Windows, in its own bundled
+  CPU-only worker. large-v2 stays the default. Real-Mac speed and accuracy of TinyASR are
+  not yet qualified.
 - The bundled worker pins whisper-rs 0.16.0 / whisper-rs-sys 0.15.0 / whisper.cpp
   1.8.3 with embedded Metal shaders. It supports Metal-only (default) or CPU, not
   an unagreed Auto policy. Initialization fallback diagnostics fail closed in

@@ -1,4 +1,4 @@
-//! Pinned GGML provisioning with caller-controlled network access.
+//! Pinned model provisioning with caller-controlled network access.
 use crate::adapters::model_preparation::{Job, Progress, check_cancel as check, publish, verify};
 #[cfg(test)]
 use sha2::{Digest, Sha256};
@@ -34,9 +34,17 @@ fn receipt_times(metadata: &fs::Metadata) -> (u64, u64) {
     )
 }
 
+/// Whisper models carry the separately pinned VAD; TinyASR lists its own.
+fn uses_shared_vad(model: &Model) -> bool {
+    !matches!(
+        model.name.as_str(),
+        "silero-v6.2.0" | voicepaste_core::models::TINYASR_ID
+    )
+}
+
 fn receipt_model(model: &Model) -> Result<Model, String> {
     let mut receipt = model.clone();
-    if model.name != "silero-v6.2.0" {
+    if uses_shared_vad(model) {
         let vad = voicepaste_core::models::macos_vad()?;
         receipt.revision = format!("{}:{}", model.revision, vad.revision);
         let mut file = vad.files[0].clone();
@@ -57,14 +65,10 @@ fn directory(root: &Path, model: &Model) -> PathBuf {
 pub fn local_path(root: &Path, name: &str) -> Result<PathBuf, String> {
     let model = selected(name)?;
     let directory = directory(root, &model);
-    let vad = voicepaste_core::models::macos_vad()?;
-    if fs::symlink_metadata(directory.join("vad.bin"))
-        .is_ok_and(|m| m.is_file() && m.len() == vad.files[0].bytes)
-        && model.files.iter().all(|file| {
-            fs::metadata(directory.join(&file.path))
-                .is_ok_and(|m| m.is_file() && m.len() == file.bytes)
-        })
-    {
+    if receipt_model(&model)?.files.iter().all(|file| {
+        fs::symlink_metadata(directory.join(&file.path))
+            .is_ok_and(|m| m.is_file() && m.len() == file.bytes)
+    }) {
         Ok(directory)
     } else {
         Err("Model is not ready. Start recording to retry its download.".into())
@@ -140,6 +144,16 @@ fn prepare(
             continue;
         }
         let partial = directory.join(format!("{}.partial", artifact.path));
+        // TinyASR keeps its files in a subdirectory of the pinned repository.
+        let parent = path.parent().ok_or("Model file has no directory")?;
+        if fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("Refusing symbolic link in model cache".into());
+        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .map_err(|e| e.to_string())?;
         crate::adapters::model_parts::prepare(
             (&partial, &path),
             artifact,
@@ -163,7 +177,7 @@ fn prepare(
     }
     // The worker expects the pinned VAD beside each model. Hard-linking is not
     // required; a subdirectory preserves the independent VAD manifest/revision.
-    if model.name != "silero-v6.2.0" {
+    if uses_shared_vad(model) {
         let vad = voicepaste_core::models::macos_vad()?;
         let vad_directory = prepare(root, &vad, download, stop, status)?;
         let source = vad_directory.join(&vad.files[0].path);
@@ -333,5 +347,27 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(fs::read(&backups[0]).unwrap(), corrupt);
+
+        // TinyASR: nested file, recovered offline, no separate VAD beside it.
+        let nested = Model {
+            name: voicepaste_core::models::TINYASR_ID.into(),
+            files: vec![Artifact {
+                path: "models/test.bin".into(),
+                ..model.files[0].clone()
+            }],
+            ..model
+        };
+        assert!(prepare(&root, &nested, false, &stop, &status).is_err());
+        let directory = root
+            .join("data/models-ggml")
+            .join(&nested.name)
+            .join(&nested.revision);
+        fs::write(directory.join("models/test.bin.partial"), bytes).unwrap();
+        assert_eq!(
+            prepare(&root, &nested, false, &stop, &status).unwrap(),
+            directory
+        );
+        assert_eq!(fs::read(directory.join("models/test.bin")).unwrap(), bytes);
+        assert!(!directory.join("vad.bin").exists());
     }
 }

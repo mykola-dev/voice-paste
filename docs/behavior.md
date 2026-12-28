@@ -147,7 +147,7 @@
   is decoded in chunks of at most 30 seconds, choosing a quiet 100-ms window in
   the final five seconds when a cut is needed. All PCM is retained in order.
   Paste remains once after Stop. Live phrase insertion is a separate planned mode.
-- Windows also offers `tinyasr-en-ru-uk` (TinyASR), pinned INT4 weights running on CPU
+- Both platforms offer `tinyasr-en-ru-uk` (TinyASR), pinned INT4 weights running on CPU
   only. The saved device is retained but inactive; no GPU runtime is fetched and no CPU
   fallback is reported. Segmentation is built in, so the VAD setting is inactive, as are
   quantization. The custom initial prompt is split at commas, semicolons and lines into

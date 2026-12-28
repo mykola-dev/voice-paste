@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Features
+
+- Add TinyASR on macOS: the same 37 MiB CPU model for English, Ukrainian and Russian.
+
 ### Improvements
 
 - New Windows installations now start with TinyASR, a 37 MiB model that needs no NVIDIA GPU, instead of Whisper large-v2. Saved model choices are kept.

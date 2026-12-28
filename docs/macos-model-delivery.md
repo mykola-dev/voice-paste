@@ -19,6 +19,9 @@ Release files are raw ordered parts, not compressed archives; concatenating them
 reconstructs the original bytes. Each part and the complete artifact must pass
 size/SHA-256 validation before publication to the application cache.
 
+TinyASR adds three single-part files with the `tinyasr-` prefix. They must be uploaded to
+the `models` release, with its manifest and GPL-3.0 notice, before a build offering them ships.
+
 macOS selects this source; Windows keeps its original HTTPS source without a
 Git LFS fallback. The part lifecycle is shared code, while curl/WinHTTP are native
 transport effects. No Git LFS installation is required. Actual macOS device
