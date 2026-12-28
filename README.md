@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Built to make interacting with agentic tools several times faster, VoicePaste lets you dictate prompts, code, commands and messages for vibe coding, computer use, and chats with AI agents. Whisper transcribes locally and pastes your words wherever you're typing.
+  Built to make interacting with agentic tools several times faster, VoicePaste lets you dictate prompts, code, commands and messages for vibe coding, computer use, and chats with AI agents. It transcribes locally and pastes your words wherever you're typing.
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@ Press a hotkey, speak naturally, press it again — your words are transcribed
 and pasted into the active app. Pause as long as you need: you decide when to stop.
 
 - 🌍 English, Ukrainian and bilingual dictation.
-- ⚡ Local Whisper transcription with NVIDIA CUDA on Windows or Metal on Apple Silicon.
+- ⚡ Local transcription: TinyASR on any Windows CPU, or Whisper with NVIDIA CUDA on Windows and Metal on Apple Silicon.
 - 🫥 Lives in the system tray or menu bar; the recording overlay stays out of your way.
 - 📦 Portable Rust app. No Python or .NET installation.
 
@@ -47,7 +47,7 @@ It detects language automatically and downloads about 3.0 GiB of verified CPU/GP
 model files when selected and saved. Whisper beam size and
 initial prompts are preserved but inactive for Parakeet.
 
-**TinyASR** is a 37 MiB CPU-only model on Windows. It needs one language per
+**TinyASR** is the default model for new Windows installations: 37 MiB, CPU only. It needs one language per
 recording or phrase: English and Ukrainian modes force it; Auto and bilingual modes
 detect it first. Use bilingual mode when dictating whole English phrases: forced
 Ukrainian can return no text for them. Beam size applies. The custom initial prompt works
@@ -79,8 +79,9 @@ On Windows, **Quantization** in Settings → Transcription controls Whisper's GP
 
 If CUDA still fails or stalls, CUDA Auto continues on CPU with a notification.
 
-**Requirements:** Windows x64. The default GPU mode needs a compatible NVIDIA GPU
-and driver. To configure the device before loading a model, run `VoicePaste.exe --settings`.
+**Requirements:** Windows x64. The default TinyASR model needs no GPU. Whisper and Parakeet
+use CUDA only by default, which needs a compatible NVIDIA GPU and driver; choose CPU in
+Settings without one. To configure the device before loading a model, run `VoicePaste.exe --settings`.
 
 Your settings, models and reusable inference runtimes live in `data/` beside the app.
 Keep that folder when upgrading; unchanged runtime versions are reused without another download.

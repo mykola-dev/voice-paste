@@ -140,7 +140,9 @@ mod tests {
     #[test]
     #[ignore = "requires installed NVIDIA driver and a single GPU; read-only, no model allocation"]
     fn installed_driver_reports_memory_without_loading_a_model() {
-        let memory = budget(&Settings::initial().unwrap()).unwrap();
+        let mut settings = Settings::initial().unwrap();
+        settings.model = "large-v2".into();
+        let memory = budget(&settings).unwrap();
         assert!(memory.available > 0 && memory.required > 0);
     }
 }

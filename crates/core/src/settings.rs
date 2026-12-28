@@ -265,6 +265,8 @@ impl Settings {
             settings.hotkey = "RightAlt".into();
             settings.paste_shortcut = PasteShortcut::CmdV;
             settings.device = Device::MetalOnly;
+            // TinyASR, the shared default, is not available on macOS.
+            settings.model = "large-v2".into();
         }
         settings.validate_for(platform)?;
         Ok(settings)
@@ -563,17 +565,23 @@ mod tests {
         );
         assert_eq!(windows.hotkey, "ScrollLock");
         assert_eq!(windows.device, Device::CudaOnly);
+        assert_eq!(windows.model, crate::models::TINYASR_ID);
         let mac = Settings::initial_for(SettingsPlatform::Macos).unwrap();
         assert_eq!(mac.hotkey, "RightAlt");
         assert_eq!(mac.device, Device::MetalOnly);
+        assert_eq!(mac.model, "large-v2");
         assert_eq!(mac.paste_shortcut, PasteShortcut::CmdV);
         assert_eq!(
             Settings::from_json_for("{}", SettingsPlatform::Macos).unwrap(),
             mac
         );
+        let saved_whisper = Settings::from_json(r#"{"model":"large-v2"}"#).unwrap();
+        assert_eq!(saved_whisper.model, "large-v2");
         let text = serde_json::to_string(&windows).unwrap();
+        assert!(Settings::from_json_for(&text, SettingsPlatform::Macos).is_err());
+        let text = serde_json::to_string(&saved_whisper).unwrap();
         let imported = Settings::from_json_for(&text, SettingsPlatform::Macos).unwrap();
-        assert_eq!(imported, windows);
+        assert_eq!(imported, saved_whisper);
         assert!(imported.validate_for(SettingsPlatform::Macos).is_err());
         assert!(mac.validate_for(SettingsPlatform::Windows).is_err());
         let prompt = "My vocabulary\r\nЗбережений словник";

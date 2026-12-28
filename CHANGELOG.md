@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Improvements
+
+- New Windows installations now start with TinyASR, a 37 MiB model that needs no NVIDIA GPU, instead of Whisper large-v2. Saved model choices are kept.
+
 ## [2.3.0] - 2026-12-28
 
 ### Features

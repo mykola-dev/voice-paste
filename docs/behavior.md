@@ -116,7 +116,8 @@
 - Models: `large-v2`, `large-v3` and `large-v3-turbo`, pinned by the core model catalog.
   The Settings dropdown shows them with a Whisper prefix; saved configs and
   on-disk folders keep the short ids.
-  Fresh startup provisions only large-v2; alternatives require explicit save or
+  Fresh startup provisions only the default model (TinyASR on Windows, large-v2 on
+  macOS); alternatives require explicit save or
   provisioning request. Dropdown edits and availability checks are read-only.
   Both platforms provision the saved model automatically on initial preparation
   and after saving a different model, without a confirmation prompt. A retry after
@@ -202,7 +203,7 @@
   Windows uses the current-user Run value `VoicePasteRust`; macOS uses the current
   user's `dev.mykola.voicepaste` LaunchAgent for the next sign-in.
 - Base defaults are [core assets](../crates/core/assets/default-settings.json), not
-  legacy docs; macOS selects its platform-specific hotkey, paste and device defaults.
+  legacy docs; macOS selects its platform-specific hotkey, paste, device and model defaults.
   No personal prompt is committed; absent prompt defaults to empty.
   Existing app-local prompts/config are preserved verbatim. Save failure retains
   the draft; Cancel does not apply it. Never log prompt/transcript by default.

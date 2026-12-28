@@ -22,7 +22,7 @@ Public default settings are defined by the retained
 [settings defaults](../crates/core/assets/default-settings.json), not the old
 documentation. The public snapshot contains no personal prompt; existing local
 `customInitialPrompt` values are loaded unchanged, and the Settings field remains
-available. Fresh startup provisions `large-v2`; other models are only
+available. Fresh startup provisions TinyASR; other models are only
 provisioned after explicit selection/save. Merely changing a dropdown does not
 save or download a model.
 
@@ -31,7 +31,8 @@ save or download a model.
 Download the versioned Windows application ZIP from GitHub Releases and extract
 it to a writable folder. Run `VoicePaste.exe`; the host prepares its runtime cache
 automatically. Runtime asset ZIPs are hosted separately under **Inference runtimes**.
-The default CUDA-only configuration requires a compatible NVIDIA GPU/driver.
+The default TinyASR model runs on CPU. Whisper and Parakeet use the saved device, CUDA-only
+by default, which requires a compatible NVIDIA GPU/driver.
 Model weights and inference runtimes are not included in the application ZIP:
 first normal startup provisions the selected model/device and needs internet access
 and sufficient disk space. Unchanged verified runtime packs are reused across updates. Use `--settings` to

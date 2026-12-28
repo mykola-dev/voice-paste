@@ -2,7 +2,7 @@
   "version": 1,
   "hotkey": "ScrollLock",
   "pasteShortcut": "shiftInsert",
-  "model": "large-v2",
+  "model": "tinyasr-en-ru-uk",
   "device": "cudaOnly",
   "quantization": "auto",
   "languageMode": "ua",

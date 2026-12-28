@@ -38,7 +38,9 @@ fn transcription_segments_preserve_draft_until_save(cx: &mut TestAppContext) {
 #[cfg(target_os = "windows")]
 #[gpui_kit::test]
 fn quantization_choice_stays_in_draft_until_save(cx: &mut TestAppContext) {
-    let settings = open(cx);
+    // Quantization is inactive for the default TinyASR model.
+    let whisper = Settings::from_json(r#"{"model":"large-v2"}"#).unwrap();
+    let settings = open_with(whisper, cx);
     cx.update_window(settings.handle, |_, window, cx| {
         settings
             .view
@@ -169,16 +171,14 @@ fn statistics_follow_draft_and_ignore_stale_results_without_saving(cx: &mut Test
 }
 
 fn open(cx: &mut TestAppContext) -> SettingsWindow {
+    open_with(Settings::initial().unwrap(), cx)
+}
+
+fn open_with(settings: Settings, cx: &mut TestAppContext) -> SettingsWindow {
     cx.update(|cx| {
         gpui_kit::init(cx);
         super::super::settings_theme::install(cx).unwrap();
-        SettingsWindow::open(
-            Settings::initial().unwrap(),
-            41,
-            "%TEMP%/VoicePaste/voicepaste.log",
-            cx,
-        )
-        .unwrap()
+        SettingsWindow::open(settings, 41, "%TEMP%/VoicePaste/voicepaste.log", cx).unwrap()
     })
 }
 
