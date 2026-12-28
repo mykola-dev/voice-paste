@@ -7982,7 +7982,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voicepaste"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "cpal",
  "crossbeam-channel",
@@ -8012,14 +8012,14 @@ dependencies = [
 
 [[package]]
 name = "voicepaste-application"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "voicepaste-core",
 ]
 
 [[package]]
 name = "voicepaste-core"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -8027,7 +8027,7 @@ dependencies = [
 
 [[package]]
 name = "voicepaste-protocol"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -8036,7 +8036,7 @@ dependencies = [
 
 [[package]]
 name = "voicepaste-stt-worker"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "cc",
  "flate2",
@@ -8055,7 +8055,7 @@ dependencies = [
 
 [[package]]
 name = "voicepaste-tinyasr-worker"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "flate2",
  "tinyasr",
@@ -8065,7 +8065,7 @@ dependencies = [
 
 [[package]]
 name = "voicepaste-worker"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "hound",
  "voicepaste-core",
@@ -9418,7 +9418,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "serde",

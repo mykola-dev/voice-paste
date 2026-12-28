@@ -11,7 +11,7 @@ tinyasr = { path = "crates/tinyasr_vendored" }
 
 [workspace.package]
 edition = "2024"
-version = "2.2.2"
+version = "2.3.0"
 publish = false
 license = "GPL-3.0-or-later"
 

@@ -2,10 +2,16 @@
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-28
+
 ### Features
 
 - Add TinyASR on Windows: a 37 MiB English, Ukrainian and Russian model for fast CPU-only dictation without GPU memory. Your custom prompt works as a list of names and terms to prefer.
 - Add a Quantization setting (Off, Auto, Always) for Whisper on NVIDIA GPUs: smaller INT8 weights keep dictation responsive next to games, and Auto uses them only when free GPU memory is low.
+
+### Improvements
+
+- VoicePaste is now free software under the GNU GPL v3 or later.
 
 ### Fixes
 
