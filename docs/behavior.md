@@ -146,6 +146,15 @@
   is decoded in chunks of at most 30 seconds, choosing a quiet 100-ms window in
   the final five seconds when a cut is needed. All PCM is retained in order.
   Paste remains once after Stop. Live phrase insertion is a separate planned mode.
+- Windows also offers `tinyasr-en-ru-uk` (TinyASR), pinned INT4 weights running on CPU
+  only. The saved device is retained but inactive; no GPU runtime is fetched and no CPU
+  fallback is reported. Segmentation is built in, so the VAD setting is inactive, as are
+  quantization. The custom initial prompt is split at commas, semicolons and lines into
+  vocabulary hints (the first 64; beam size 2 or more). Beam size applies. English and Ukrainian modes
+  force one language. Bilingual chooses English or Ukrainian and Auto also Russian, once
+  per recording or phrase, using the bundled language identification model.
+  Mixed-language speech inside one phrase is not qualified. Known limitation: a long
+  English phrase in forced Ukrainian mode can return no text; bilingual mode detects it.
 - CPU stays CPU. On Windows, CUDA-only fails instead of silently falling back;
   Quantization (Windows, Whisper on CUDA) is Off, Auto or Always; new and existing
   settings without the field use Auto. Auto compares free VRAM with an FP16 estimate

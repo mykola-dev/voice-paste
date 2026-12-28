@@ -71,21 +71,22 @@ impl Process {
     ) -> Result<Self, String> {
         let runtime = crate::adapters::runtime_assets::local_path(root, settings)?;
         let job = Job::new()?;
-        let mut child = Command::new(runtime.join("voicepaste-stt-worker.exe"))
-            .current_dir(&runtime)
-            .creation_flags(0x08000000)
-            .env(
-                "PATH",
-                std::env::var_os("SystemRoot")
-                    .map(PathBuf::from)
-                    .ok_or("SystemRoot missing")?
-                    .join("System32"),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Cannot launch native STT worker: {e}"))?;
+        let mut child =
+            Command::new(runtime.join(voicepaste_core::runtime_assets::worker(&settings.model)))
+                .current_dir(&runtime)
+                .creation_flags(0x08000000)
+                .env(
+                    "PATH",
+                    std::env::var_os("SystemRoot")
+                        .map(PathBuf::from)
+                        .ok_or("SystemRoot missing")?
+                        .join("System32"),
+                )
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("Cannot launch native STT worker: {e}"))?;
         // SAFETY: our new child waits for Initialize on stdin. No foreign process.
         if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) } == 0 {
             let error = std::io::Error::last_os_error();

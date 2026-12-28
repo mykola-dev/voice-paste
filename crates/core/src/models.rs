@@ -1,6 +1,17 @@
 use serde::Deserialize;
 
 pub const PARAKEET_ID: &str = "parakeet-tdt-0.6b-v3";
+pub const TINYASR_ID: &str = "tinyasr-en-ru-uk";
+
+/// Device a model actually runs on. A CPU-only engine keeps the saved choice
+/// intact for other models without requesting or reporting a GPU.
+pub fn effective_device(model: &str, saved: crate::settings::Device) -> crate::settings::Device {
+    if model == TINYASR_ID {
+        crate::settings::Device::Cpu
+    } else {
+        saved
+    }
+}
 
 #[derive(Debug, Clone, serde::Serialize, Deserialize)]
 pub struct Artifact {
@@ -62,6 +73,8 @@ pub fn find(name: &str) -> Result<Model, String> {
 pub fn display_name(name: &str) -> String {
     if name == PARAKEET_ID {
         "Parakeet TDT v3".into()
+    } else if name == TINYASR_ID {
+        "TinyASR".into()
     } else {
         format!("Whisper {name}")
     }
@@ -127,6 +140,35 @@ mod tests {
         settings.validate().unwrap();
         settings.device = crate::settings::Device::CudaAuto;
         settings.validate().unwrap();
+    }
+    #[test]
+    fn tinyasr_is_pinned_and_always_runs_on_cpu() {
+        use crate::settings::Device;
+        let model = find(TINYASR_ID).unwrap();
+        assert_eq!(model.revision.len(), 40);
+        for path in [
+            "models/en-ru-uk.tzf.gz",
+            "models/silero_vad.onnx.gz",
+            "models/tinylid.bin.gz",
+        ] {
+            let artifact = model.files.iter().find(|file| file.path == path).unwrap();
+            assert!(artifact.bytes > 0);
+            assert_eq!(artifact.sha256.len(), 64);
+        }
+        let mut settings =
+            crate::settings::Settings::from_json(crate::settings::INITIAL_SETTINGS).unwrap();
+        settings.model = TINYASR_ID.into();
+        settings.device = Device::CudaOnly;
+        settings.validate().unwrap();
+        let options = crate::settings::TranscriptionOptions::from(&settings);
+        assert_eq!(options.device, Device::Cpu);
+        assert_eq!(settings.device, Device::CudaOnly);
+        let filter = crate::statistics::Filter::from_settings(&settings).unwrap();
+        assert_eq!(filter.device, Device::Cpu);
+        assert_eq!(
+            effective_device(PARAKEET_ID, Device::CudaAuto),
+            Device::CudaAuto
+        );
     }
     #[test]
     fn macos_catalog_has_only_full_size_pinned_ggml_models_and_independent_vad() {

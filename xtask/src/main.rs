@@ -288,7 +288,7 @@ fn run() -> Result<()> {
         "CARGO_TARGET_DIR".into(),
         root.join(layout::TARGET).into_os_string(),
     );
-    // Build the worker first: its exact bytes are pinned in the host's catalog.
+    // Build the workers first: their exact bytes are pinned in the host's catalog.
     eprintln!("Building inference worker and preparing immutable runtime packs...");
     runner.cargo(
         &[
@@ -296,6 +296,8 @@ fn run() -> Result<()> {
             "--locked",
             "--package",
             "voicepaste-stt-worker",
+            "--package",
+            "voicepaste-tinyasr-worker",
             "--jobs",
             "2",
         ],

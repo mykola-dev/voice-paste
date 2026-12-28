@@ -1,4 +1,3 @@
-use crate::Transcribed;
 use crate::text::{initial_prompt, ukrainian_cleanup};
 use crate::{
     engine::{Encoded, Engine, Generation},
@@ -10,6 +9,7 @@ use std::{collections::BTreeSet, io::Write, path::Path};
 use tokenizers::Tokenizer;
 use voicepaste_core::settings::{Language, Quantization, TranscriptionOptions};
 use voicepaste_core::statistics::Measurement;
+use voicepaste_worker::Transcribed;
 
 pub struct Pipeline {
     pub engine: Engine,

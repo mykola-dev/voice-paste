@@ -11,9 +11,9 @@ pub struct Pipeline {
     engine: engine::Engine,
     options: TranscriptionOptions,
     vad: PathBuf,
-    pub model_loading_us: u64,
+    model_loading_us: u64,
 }
-use crate::Transcribed;
+use voicepaste_worker::{Engine, Transcribed};
 impl Pipeline {
     pub fn open(model: &Path, _: &Path, options: TranscriptionOptions) -> Result<Self, String> {
         if !(1..=10).contains(&options.beam_size) {
@@ -52,17 +52,22 @@ impl Pipeline {
             model_loading_us: started.elapsed().as_micros().min(u64::MAX as u128) as u64,
         })
     }
-    pub fn device(&self) -> &'static str {
+}
+impl Engine for Pipeline {
+    fn device(&self) -> &'static str {
         if self.options.device == Device::MetalOnly {
             "metal"
         } else {
             "cpu"
         }
     }
-    pub fn mels(&self) -> usize {
+    fn mels(&self) -> usize {
         self.engine.mels()
     }
-    pub fn transcribe(&mut self, path: &Path) -> Result<Transcribed, String> {
+    fn model_loading_us(&self) -> u64 {
+        self.model_loading_us
+    }
+    fn transcribe(&mut self, path: &Path) -> Result<Transcribed, String> {
         let mut wav = hound::WavReader::open(path).map_err(|e| e.to_string())?;
         let spec = wav.spec();
         if spec.channels != 1

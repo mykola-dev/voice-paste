@@ -11,6 +11,15 @@ license reproduced below. Model weights retain NVIDIA's CC-BY-4.0 terms:
 https://creativecommons.org/licenses/by/4.0/
 The model files are downloaded separately, not bundled with the application.
 
+TinyASR (Dmytro Karaush; vendored in crates/tinyasr_vendored) is linked only into the
+separate voicepaste-tinyasr-worker program and is licensed GPL-3.0-or-later, as are its
+separately downloaded weights:
+https://github.com/dkaraush/tinyasr
+https://huggingface.co/TelegramMessenger/TinyASR
+Complete corresponding source of VoicePaste and both workers: the source archive of the
+matching version tag at https://github.com/mykola-dev/voice-paste/releases
+See LICENSE and LICENSE-EXCEPTION.md for the terms.
+
 The frontend, VAD segmentation and Whisper decoding/tokenizer policy are adapted
 from faster-whisper 1.2.1:
 https://github.com/SYSTRAN/faster-whisper/tree/65882eee9f5cdbeeb2d877f1131d48cf241b327d

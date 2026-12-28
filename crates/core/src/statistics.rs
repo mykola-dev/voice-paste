@@ -35,7 +35,7 @@ impl Filter {
             beam_size: settings.beam_size,
             vad: settings.enable_vad,
             language: settings.language_mode,
-            device: settings.device,
+            device: crate::models::effective_device(&settings.model, settings.device),
         })
     }
 }

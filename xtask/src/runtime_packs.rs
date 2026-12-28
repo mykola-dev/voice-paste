@@ -8,7 +8,7 @@ use std::{
 };
 use voicepaste_core::{
     models::Artifact,
-    runtime_assets::{Catalog, Pack},
+    runtime_assets::{Catalog, Pack, STT_WORKER, TINYASR_WORKER},
 };
 
 pub fn directory(runner: &Runner, release: bool) -> PathBuf {
@@ -67,11 +67,11 @@ pub fn prepare(runner: &Runner, source: &Path, release: bool) -> Result<PathBuf>
     let stage = tempfile::Builder::new()
         .prefix(".runtime-")
         .tempdir_in(&cache)?;
-    let worker = runner
+    let target = runner
         .root
         .join(crate::layout::TARGET)
-        .join(crate::layout::profile(release))
-        .join("voicepaste-stt-worker.exe");
+        .join(crate::layout::profile(release));
+    verify_gpl_worker(runner, source, &target, stage.path())?;
     let mut packs = Vec::new();
     for (kind, names) in partition(&inputs)? {
         let payload = stage.path().join(&kind);
@@ -80,7 +80,10 @@ pub fn prepare(runner: &Runner, source: &Path, release: bool) -> Result<PathBuf>
             files::copy(&source.join(&name), &payload.join(name))?;
         }
         if kind == "base" {
-            files::copy(&worker, &payload.join("voicepaste-stt-worker.exe"))?;
+            for worker in [STT_WORKER, TINYASR_WORKER] {
+                files::copy(&target.join(worker), &payload.join(worker))?;
+            }
+            crate::package::copy_license(runner, &payload.join("notices"))?;
             for relative in files::walk(&source.join("notices"))? {
                 files::copy(
                     &source.join("notices").join(&relative),
@@ -147,12 +150,26 @@ pub fn prepare(runner: &Runner, source: &Path, release: bool) -> Result<PathBuf>
             files::copy(&source.join(name), &destination)?;
         }
     }
-    files::copy(&worker, &closure.join("voicepaste-stt-worker.exe"))?;
+    files::copy(&target.join(STT_WORKER), &closure.join(STT_WORKER))?;
     crate::package::verify_dependencies(runner, &closure)?;
     catalog.validate().map_err(anyhow::Error::msg)?;
     let path = cache.join("catalog.json");
     files::write_json(&path, &catalog)?;
     Ok(path)
+}
+
+/// The GPL program may import only Windows itself and the C runtime. Alone in a folder,
+/// any CTranslate2, ONNX Runtime, CUDA or Intel import fails the build.
+fn verify_gpl_worker(runner: &Runner, source: &Path, target: &Path, stage: &Path) -> Result<()> {
+    let alone = stage.join("gpl-worker");
+    fs::create_dir_all(&alone)?;
+    files::copy(&target.join(TINYASR_WORKER), &alone.join(TINYASR_WORKER))?;
+    files::copy(
+        &source.join("vcruntime140.dll"),
+        &alone.join("vcruntime140.dll"),
+    )?;
+    crate::package::verify_dependencies(runner, &alone)
+        .context("TinyASR worker must not link proprietary libraries")
 }
 
 pub fn verify(path: &Path, expected: &[Artifact]) -> Result<()> {

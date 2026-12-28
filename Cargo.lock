@@ -7461,6 +7461,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyasr"
+version = "0.1.0"
+
+[[package]]
 name = "tinystr"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8044,9 +8048,28 @@ dependencies = [
  "tempfile",
  "tokenizers",
  "voicepaste-core",
- "voicepaste-protocol",
+ "voicepaste-worker",
  "whisper-rs",
  "whisper-rs-sys",
+]
+
+[[package]]
+name = "voicepaste-tinyasr-worker"
+version = "2.2.2"
+dependencies = [
+ "flate2",
+ "tinyasr",
+ "voicepaste-core",
+ "voicepaste-worker",
+]
+
+[[package]]
+name = "voicepaste-worker"
+version = "2.2.2"
+dependencies = [
+ "hound",
+ "voicepaste-core",
+ "voicepaste-protocol",
 ]
 
 [[package]]

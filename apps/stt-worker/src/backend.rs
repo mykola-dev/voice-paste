@@ -1,6 +1,7 @@
 //! Select native inference engines without duplicating worker/IPC ownership.
 use std::path::Path;
 use voicepaste_core::settings::TranscriptionOptions;
+use voicepaste_worker::{Engine, Transcribed};
 
 pub enum Pipeline {
     Whisper(Box<crate::pipeline::Pipeline>),
@@ -13,8 +14,11 @@ impl Pipeline {
         runtime: &Path,
         options: TranscriptionOptions,
     ) -> Result<Self, String> {
-        let parakeet = voicepaste_core::models::find(voicepaste_core::models::PARAKEET_ID)?;
-        if model.ends_with(Path::new(&parakeet.name).join(&parakeet.revision)) {
+        let selected = |id| {
+            voicepaste_core::models::find(id)
+                .map(|entry| model.ends_with(Path::new(&entry.name).join(&entry.revision)))
+        };
+        if selected(voicepaste_core::models::PARAKEET_ID)? {
             crate::parakeet::Pipeline::open(model, runtime, options)
                 .map(Box::new)
                 .map(Self::Parakeet)
@@ -24,29 +28,31 @@ impl Pipeline {
                 .map(Self::Whisper)
         }
     }
+}
 
-    pub fn device(&self) -> &'static str {
+impl Engine for Pipeline {
+    fn device(&self) -> &'static str {
         match self {
             Self::Whisper(pipeline) => pipeline.device(),
             Self::Parakeet(pipeline) => pipeline.device,
         }
     }
 
-    pub fn mels(&self) -> usize {
+    fn mels(&self) -> usize {
         match self {
             Self::Whisper(pipeline) => pipeline.mels(),
             Self::Parakeet(_) => 128,
         }
     }
 
-    pub fn model_loading_us(&self) -> u64 {
+    fn model_loading_us(&self) -> u64 {
         match self {
             Self::Whisper(pipeline) => pipeline.model_loading_us,
             Self::Parakeet(pipeline) => pipeline.model_loading_us,
         }
     }
 
-    pub fn transcribe(&mut self, path: &Path) -> Result<crate::Transcribed, String> {
+    fn transcribe(&mut self, path: &Path) -> Result<Transcribed, String> {
         match self {
             Self::Whisper(pipeline) => pipeline.transcribe(path),
             Self::Parakeet(pipeline) => pipeline.transcribe(path),

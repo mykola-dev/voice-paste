@@ -225,7 +225,7 @@ pub struct TranscriptionOptions {
 impl From<&Settings> for TranscriptionOptions {
     fn from(settings: &Settings) -> Self {
         Self {
-            device: settings.device,
+            device: crate::models::effective_device(&settings.model, settings.device),
             quantization: settings.quantization,
             language_mode: settings.language_mode,
             enable_vad: settings.enable_vad,

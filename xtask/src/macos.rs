@@ -125,6 +125,7 @@ pub fn preview(runner: &mut Runner, release: bool, offline: bool) -> Result<()> 
         contents.join("Resources/worker-third-party-notices.md"),
         include_str!("../../apps/stt-worker/THIRD_PARTY_NOTICES.md"),
     )?;
+    crate::package::copy_license(runner, &contents.join("Resources"))?;
     let executable = contents.join("MacOS/VoicePaste");
     files::copy(
         &runner

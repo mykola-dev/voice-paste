@@ -1,5 +1,6 @@
 //! Transcript/prompt policy shared by CTranslate2 and whisper.cpp workers.
 use voicepaste_core::settings::{Language, TranscriptionOptions};
+pub use voicepaste_worker::text::ukrainian_cleanup;
 pub fn initial_prompt(options: &TranscriptionOptions) -> String {
     let custom = options.custom_initial_prompt.trim();
     let bilingual = "English and Ukrainian. Transcribe in these languages. Англійська та українська мови. ґ, є, і, ї.";
@@ -17,18 +18,6 @@ pub fn initial_prompt(options: &TranscriptionOptions) -> String {
     } else {
         format!(" {combined}")
     }
-}
-pub fn ukrainian_cleanup(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            'ы' => 'и',
-            'Ы' => 'И',
-            'э' | 'ё' => 'е',
-            'Э' | 'Ё' => 'Е',
-            'ъ' | 'Ъ' => '\'',
-            c => c,
-        })
-        .collect()
 }
 #[cfg(test)]
 mod tests {

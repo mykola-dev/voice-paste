@@ -1,5 +1,6 @@
 //! Offline TDT inference. Capture, provisioning, IPC and paste keep their existing owners.
-use crate::{Transcribed, frontend, text::ukrainian_cleanup, vad::Vad};
+use crate::{frontend, text::ukrainian_cleanup, vad::Vad};
+use voicepaste_worker::Transcribed;
 mod engine;
 use engine::Engine;
 use std::{path::Path, time::Instant};

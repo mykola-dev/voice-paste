@@ -688,6 +688,15 @@ impl Render for PromptResize {
 }
 
 fn model_size_label(selected: &str) -> String {
+    if selected == voicepaste_core::models::TINYASR_ID {
+        return match voicepaste_core::models::find_for(selected, PLATFORM) {
+            Ok(model) => format!(
+                "Model size: {:.0} MiB",
+                model.files.iter().map(|file| file.bytes).sum::<u64>() as f64 / 1048576.
+            ),
+            Err(_) => "Model size: unavailable".into(),
+        };
+    }
     if selected == voicepaste_core::models::PARAKEET_ID {
         return match voicepaste_core::models::find_for(selected, PLATFORM) {
             Ok(model) => format!(
@@ -741,8 +750,8 @@ impl SettingsView {
             revision: voicepaste_core::models::find_for(&model, PLATFORM)
                 .ok()?
                 .revision,
+            device: voicepaste_core::models::effective_device(&model, device),
             model,
-            device,
             language,
             beam_size: self.beam.read(cx).value().start() as u8,
             vad: self.draft.enable_vad,
@@ -778,6 +787,12 @@ impl SettingsView {
                 "Parakeet TDT v3 · Greedy · VAD {} · Auto language · {}",
                 if filter.vad { "On" } else { "Off" },
                 device
+            );
+        }
+        if filter.model == voicepaste_core::models::TINYASR_ID {
+            report = format!(
+                "TinyASR · Beam {} · Built-in VAD · {} · CPU",
+                filter.beam_size, language
             );
         }
         match &self.statistics_result {
@@ -833,7 +848,7 @@ impl SettingsView {
     fn quantization_row(
         &self,
         device: usize,
-        parakeet: bool,
+        fixed_precision: Option<&'static str>,
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -847,8 +862,8 @@ impl SettingsView {
             ("quantization-auto", "Auto", Quantization::Auto),
             ("quantization-always", "Always", Quantization::Always),
         ];
-        let description = if parakeet {
-            "Whisper on GPU only. Parakeet uses a fixed precision."
+        let description = if let Some(description) = fixed_precision {
+            description
         } else if cpu {
             "GPU only. CPU always uses INT8 weights."
         } else {
@@ -879,7 +894,7 @@ impl SettingsView {
                                 .selected(choice == value)
                                 .flex_1()
                         }))
-                        .disabled(self.busy || parakeet || cpu)
+                        .disabled(self.busy || fixed_precision.is_some() || cpu)
                         .w_full()
                         .on_click(cx.listener(move |this, selected: &Vec<usize>, _, cx| {
                             if let Some((_, _, value)) =
@@ -900,10 +915,20 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model_size = model_size_label(&self.status_model);
-        let parakeet = self.model.read(cx).selected_value().is_some_and(|label| {
-            voicepaste_core::models::id_from_display_for(label, PLATFORM)
-                == voicepaste_core::models::PARAKEET_ID
-        });
+        let selected_model = self
+            .model
+            .read(cx)
+            .selected_value()
+            .map(|label| voicepaste_core::models::id_from_display_for(label, PLATFORM));
+        let parakeet = selected_model.as_deref() == Some(voicepaste_core::models::PARAKEET_ID);
+        let tinyasr = selected_model.as_deref() == Some(voicepaste_core::models::TINYASR_ID);
+        let fixed_precision = if parakeet {
+            Some("Whisper on GPU only. Parakeet uses a fixed precision.")
+        } else if tinyasr {
+            Some("Whisper on GPU only. TinyASR uses fixed INT4 weights.")
+        } else {
+            None
+        };
         let statistics_report = self.statistics_report(cx);
         let sidebar_width = if window.viewport_size().width < px(700.) {
             px(144.)
@@ -977,9 +1002,9 @@ impl Render for SettingsView {
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .child(Select::new(&self.device).w_full().disabled(self.busy))
+                            .child(Select::new(&self.device).w_full().disabled(self.busy || tinyasr))
                             .child(hint(
-                                if parakeet { "Auto prefers GPU; falls back to CPU if unavailable." } else { match PLATFORM.devices().get(device).map(|(_, value)| value) {
+                                if tinyasr { "TinyASR runs on CPU only; the saved device setting is retained." } else if parakeet { "Auto prefers GPU; falls back to CPU if unavailable." } else { match PLATFORM.devices().get(device).map(|(_, value)| value) {
                                     Some(Device::CudaAuto) => "Prefer CUDA; report CPU INT8 fallback.",
                                     Some(Device::CudaOnly) => "Requires NVIDIA CUDA; no CPU fallback.",
                                     Some(Device::MetalOnly) => "Requires Apple Metal; CPU fallback is forbidden.",
@@ -998,7 +1023,12 @@ impl Render for SettingsView {
                             .gap_2()
                             .child(Select::new(&self.language).w_full().disabled(self.busy || parakeet))
                             .child(hint(
-                                if parakeet { "Parakeet detects language automatically; the saved Whisper language setting is retained." } else { match language {
+                                if tinyasr { match language {
+                                    0 => "Detect English, Ukrainian or Russian once per recording or phrase.",
+                                    1 => "Force English transcription.",
+                                    2 => "Force Ukrainian transcription.",
+                                    _ => "Detect English or Ukrainian once per recording or phrase.",
+                                } } else if parakeet { "Parakeet detects language automatically; the saved Whisper language setting is retained." } else { match language {
                                     0 => "Detect the spoken language automatically.",
                                     1 => "Force English transcription.",
                                     2 => "Force Ukrainian spelling and token suppression.",
@@ -1033,9 +1063,9 @@ impl Render for SettingsView {
                     )
                     .into_any_element(),
                     Checkbox::new("vad")
-                        .label("Enable VAD (silence trim)")
+                        .label(if tinyasr { "Enable VAD (always built into TinyASR)" } else { "Enable VAD (silence trim)" })
                         .checked(self.draft.enable_vad)
-                        .disabled(self.busy)
+                        .disabled(self.busy || tinyasr)
                         .on_change(cx.listener(|this, value, _, cx| {
                             this.draft.enable_vad = *value;
                             cx.notify();
@@ -1043,7 +1073,7 @@ impl Render for SettingsView {
                         .into_any_element(),
                 ];
                         if PROFILE.show_quantization {
-                            rows.insert(2, self.quantization_row(device, parakeet, narrow, cx));
+                            rows.insert(2, self.quantization_row(device, fixed_precision, narrow, cx));
                         }
                         rows
                     })
@@ -1100,7 +1130,11 @@ impl Render for SettingsView {
                         vec![
                             div().child("Custom initial prompt").into_any_element(),
                             hint(
-                                "Appended to the initial prompt to guide vocabulary or formatting.",
+                                if tinyasr {
+                                    "Words and names TinyASR should prefer, separated by commas or lines. Needs a beam size of 2 or more."
+                                } else {
+                                    "Appended to the initial prompt to guide vocabulary or formatting."
+                                },
                                 cx,
                             )
                             .into_any_element(),

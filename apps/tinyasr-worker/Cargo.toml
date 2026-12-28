@@ -1,0 +1,13 @@
+[package]
+name = "voicepaste-tinyasr-worker"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# GPL-only process: never add CTranslate2, ONNX Runtime, CUDA or Intel dependencies.
+[dependencies]
+voicepaste-core = { path = "../../crates/core" }
+voicepaste-worker = { path = "../../crates/worker" }
+flate2 = "=1.1.5"
+tinyasr = "=0.1.0"

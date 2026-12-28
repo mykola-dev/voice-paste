@@ -47,6 +47,13 @@ It detects language automatically and downloads about 3.0 GiB of verified CPU/GP
 model files when selected and saved. Whisper beam size and
 initial prompts are preserved but inactive for Parakeet.
 
+**TinyASR** is a 37 MiB CPU-only model on Windows. It needs one language per
+recording or phrase: English and Ukrainian modes force it; Auto and bilingual modes
+detect it first. Use bilingual mode when dictating whole English phrases: forced
+Ukrainian can return no text for them. Beam size applies. The custom initial prompt works
+as a word list: separate up to 64 names or terms with commas or lines and keep beam size
+at 2 or more. Device, quantization and VAD settings are preserved but inactive.
+
 **Transcription mode** in Settings → Transcription offers three joined buttons:
 
 - **After Stop:** record first, then transcribe the full recording and paste once.
@@ -155,6 +162,13 @@ making these open-source tools available! ❤️
 - [ ] Linux port.
 
 See [TODO.md](TODO.md) for known issues and remaining beta work.
+
+## 📄 License
+
+VoicePaste is free software under the [GNU GPL v3 or later](LICENSE), with an
+[additional permission](LICENSE-EXCEPTION.md) to combine VoicePaste's own code with the
+NVIDIA CUDA, Intel OpenMP and Microsoft C++ runtimes. Third-party components and
+model weights keep their own licenses.
 
 <p align="center">
   <a href="docs/README.md">📖 Documentation</a> ·

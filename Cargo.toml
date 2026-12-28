@@ -1,16 +1,19 @@
 [workspace]
-members = ["crates/core", "crates/application", "crates/protocol", "apps/voicepaste", "apps/stt-worker", "xtask"]
-exclude = ["crates/accesskit_macos_patched"]
+members = ["crates/core", "crates/application", "crates/protocol", "crates/worker", "apps/voicepaste", "apps/stt-worker", "apps/tinyasr-worker", "xtask"]
+exclude = ["crates/accesskit_macos_patched", "crates/tinyasr_vendored"]
 resolver = "3"
 
 [patch.crates-io]
 # Backport AccessKit's KVO/Touch Bar fix until the GPUI pipeline upgrades.
 accesskit_macos = { path = "crates/accesskit_macos_patched" }
+# Vocabulary biasing is newer than the published 0.1.0; see VOICEPASTE-VENDOR.md.
+tinyasr = { path = "crates/tinyasr_vendored" }
 
 [workspace.package]
 edition = "2024"
 version = "2.2.2"
 publish = false
+license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -23,6 +26,13 @@ incremental = false
 # Local multi-GB integrity checks should not run unoptimized SHA rounds in dev.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Unoptimized inference kernels make debug builds unusable for dictation.
+[profile.dev.package.tinyasr]
+opt-level = 3
+codegen-units = 1
+debug-assertions = false
+overflow-checks = false
 
 # cargo xtask runs in dev while packaging hundreds of MB of native DLLs.
 [profile.dev.package.miniz_oxide]

@@ -3,6 +3,9 @@ use crate::{models::Artifact, settings::Device};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub const STT_WORKER: &str = "voicepaste-stt-worker.exe";
+pub const TINYASR_WORKER: &str = "voicepaste-tinyasr-worker.exe";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pack {
@@ -63,6 +66,15 @@ pub fn safe_path(value: &str) -> bool {
         })
 }
 
+/// TinyASR's GPL engine has its own program, apart from proprietary GPU libraries.
+pub fn worker(model: &str) -> &'static str {
+    if model == crate::models::TINYASR_ID {
+        TINYASR_WORKER
+    } else {
+        STT_WORKER
+    }
+}
+
 impl Catalog {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema != 1 || !safe_path(&self.release) || self.release.contains('/') {
@@ -95,7 +107,7 @@ impl Catalog {
             }
         }
         if kinds != BTreeSet::from(["base", "cublas", "parakeet-cuda"])
-            || !paths.contains("voicepaste-stt-worker.exe")
+            || !paths.contains(STT_WORKER)
         {
             return Err("Incomplete runtime catalog".into());
         }
@@ -103,6 +115,7 @@ impl Catalog {
     }
 
     pub fn selected(&self, model: &str, device: Device) -> Vec<&Pack> {
+        let device = crate::models::effective_device(model, device);
         self.packs
             .iter()
             .filter(|pack| {
@@ -140,10 +153,18 @@ mod tests {
         }
         for device in [Device::CudaAuto, Device::CudaOnly] {
             assert_eq!(catalog.selected("large-v3", device).len(), 2);
+            assert_eq!(catalog.selected(crate::models::TINYASR_ID, device).len(), 1);
             assert_eq!(
                 catalog.selected(crate::models::PARAKEET_ID, device).len(),
                 3
             );
+        }
+    }
+    #[test]
+    fn only_tinyasr_uses_the_gpl_worker_program() {
+        assert_eq!(worker(crate::models::TINYASR_ID), TINYASR_WORKER);
+        for model in ["large-v3", crate::models::PARAKEET_ID] {
+            assert_eq!(worker(model), STT_WORKER);
         }
     }
     #[test]

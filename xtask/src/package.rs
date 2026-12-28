@@ -385,6 +385,13 @@ pub fn verify_dependencies(runner: &Runner, directory: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn copy_license(runner: &Runner, destination: &Path) -> Result<()> {
+    for name in ["LICENSE", "LICENSE-EXCEPTION.md"] {
+        files::copy(&runner.root.join(name), &destination.join(name))?;
+    }
+    Ok(())
+}
+
 fn lucide_license() -> Result<std::path::PathBuf> {
     let home = std::env::var_os("CARGO_HOME")
         .map(std::path::PathBuf::from)
@@ -471,6 +478,7 @@ pub fn package(
     ] {
         files::copy(&runner.root.join(source), &payload.join(destination))?;
     }
+    copy_license(runner, &payload)?;
     files::copy(&lucide_license()?, &payload.join("notices/ui/Lucide.txt"))?;
     for relative in files::walk(&native_source.join("notices"))? {
         files::copy(

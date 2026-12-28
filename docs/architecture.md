@@ -30,6 +30,14 @@ verification, cancellation, worker lifetime/IPC, capture and paste retain their 
 owners. This first catalog addition is Windows-only; macOS Parakeet packaging and
 device qualification remain in the backlog rather than a second application path.
 
+TinyASR runs in its own program, `apps/tinyasr-worker`. Its engine is GPL-3.0-or-later,
+which does not permit combining it with the CUDA and Intel libraries of the other worker.
+Both programs share the process loop, audio reading and transcript cleanup in
+`crates/worker`; `runtime_assets::worker` selects one by model. Packaging fails if the
+TinyASR program imports anything beyond Windows and the C runtime. `models::effective_device` is the single CPU-only rule used by options,
+runtime selection and statistics. The catalog entry is Windows-only for now. The engine
+source is vendored unmodified in `crates/tinyasr_vendored` for its vocabulary biasing.
+
 Concrete adapters depend on inner contracts and are wired explicitly. Resource
 owners handle cancellation, stale completions, bounded queues and shutdown.
 See [engineering rules](engineering-principles.md).

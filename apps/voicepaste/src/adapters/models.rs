@@ -94,6 +94,10 @@ fn ensure(
     for artifact in &model.files {
         check_cancel(cancel)?;
         let final_path = directory.join(&artifact.path);
+        // Pinned artifact paths may contain repository subfolders.
+        if let Some(parent) = final_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
         progress.message(format!("Checking {} / {}", model.name, artifact.path));
         let candidate = match files::stable_read(&final_path) {
             Ok(file) => Some(file),

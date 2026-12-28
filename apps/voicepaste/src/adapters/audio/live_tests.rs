@@ -158,7 +158,10 @@ fn packaged_worker_previews_then_commits_combined_span_and_stop_tail_once() {
     }
     let _directory = Directory(directory.clone());
     let mut settings = Settings::initial().unwrap();
-    settings.model = voicepaste_core::models::PARAKEET_ID.into();
+    settings.model = std::env::var("VOICEPASTE_LIVE_MODEL")
+        .unwrap_or_else(|_| voicepaste_core::models::PARAKEET_ID.into());
+    // The fixture is English; engines with a fixed language must not guess.
+    settings.language_mode = voicepaste_core::settings::Language::En;
     settings.device = device;
     settings.live_paste = Some(LivePasteSettings {
         enabled: true,
