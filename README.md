@@ -108,6 +108,8 @@ space for the build and a full-size Whisper model (roughly 1.6–3.1 GB, plus
 temporary files). The user reports that macOS is working; the complete device
 acceptance and distribution qualification remain in progress.
 
+TinyASR and Parakeet are not supported on macOS yet; only the Whisper models are available there.
+
 In Terminal:
 
 ```sh
